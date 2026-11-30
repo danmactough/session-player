@@ -42,7 +42,7 @@ export function Analysis({
   onDeleteAnnotation: (a: Annotation) => Promise<void>;
   onJump: (a: Annotation) => void;
 }) {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<MetaSection | null>(null);
   const [kinds, setKinds] = useState<AnnotationKind[]>([]);
   const present = KINDS.filter((k) => annotations.some((a) => a.kind === k));
   // A kind whose last annotation was deleted stops filtering.
@@ -56,28 +56,23 @@ export function Analysis({
 
   return (
     <section className="analysis">
-      {editing ? (
-        <AnalysisForm
-          initial={m}
-          onCancel={() => setEditing(false)}
-          onSave={async (next) => {
-            await onSaveMeta(next);
-            setEditing(false);
-          }}
-        />
-      ) : (
-        <dl className="details-view">
-          <div>
-            {/* The status sits under its label so the explanation lines up with the other values. */}
-            <dt>
-              Outcome
-              {hasOutcome && <span className={`outcome outcome-${m.outcome}`}>{OUTCOME_LABEL[m.outcome]}</span>}
-            </dt>
-            <dd>{hasOutcome ? m.outcome_note : <span className="dim">Not set</span>}</dd>
-          </div>
-          <div>
-            <dt>Components</dt>
-            <dd className="tags">
+      <dl className="details-view">
+        <div>
+          {/* The status sits under its label so the explanation lines up with the other values. */}
+          <dt>
+            Outcome
+            {hasOutcome && <span className={`outcome outcome-${m.outcome}`}>{OUTCOME_LABEL[m.outcome]}</span>}
+          </dt>
+          <dd>
+            <button className="details-value" title="Edit outcome" onClick={() => setEditing("outcome")}>
+              {m.outcome_note || <span className="dim">{hasOutcome ? "No explanation" : "Not set"}</span>}
+            </button>
+          </dd>
+        </div>
+        <div>
+          <dt>Components</dt>
+          <dd>
+            <button className="details-value tags" title="Edit components" onClick={() => setEditing("components")}>
               {components.length ? (
                 components.map((c) => (
                   <span key={c} className="component">
@@ -87,20 +82,28 @@ export function Analysis({
               ) : (
                 <span className="dim">Not set</span>
               )}
-            </dd>
-          </div>
+            </button>
+          </dd>
+        </div>
+        {stale && m.generated.length > 0 && (
           <div>
             <dt />
             <dd className="details-links">
-              <button className="link" onClick={() => setEditing(true)}>
-                Edit
-              </button>
-              {stale && m.generated.length > 0 && (
-                <span className="stale">Generated from an earlier version of this transcript.</span>
-              )}
+              <span className="stale">Generated from an earlier version of this transcript.</span>
             </dd>
           </div>
-        </dl>
+        )}
+      </dl>
+      {editing && (
+        <MetaDialog
+          section={editing}
+          initial={m}
+          onCancel={() => setEditing(null)}
+          onSave={async (next) => {
+            await onSaveMeta(next);
+            setEditing(null);
+          }}
+        />
       )}
 
       <div className="analysis-annotations">
@@ -136,11 +139,15 @@ export function Analysis({
   );
 }
 
-function AnalysisForm({
+type MetaSection = "outcome" | "components";
+
+function MetaDialog({
+  section,
   initial,
   onSave,
   onCancel,
 }: {
+  section: MetaSection;
   initial: SessionMeta;
   onSave: (meta: SessionMeta) => Promise<void>;
   onCancel: () => void;
@@ -157,9 +164,9 @@ function AnalysisForm({
     try {
       await onSave({
         ...initial,
-        outcome,
-        outcome_note: outcomeNote.trim() || null,
-        components: [...new Set(components.split(",").map((c) => c.trim()).filter(Boolean))],
+        ...(section === "outcome"
+          ? { outcome, outcome_note: outcomeNote.trim() || null }
+          : { components: [...new Set(components.split(",").map((c) => c.trim()).filter(Boolean))] }),
       });
     } catch (e) {
       setErr(String(e));
@@ -167,47 +174,62 @@ function AnalysisForm({
     }
   };
 
+  const title = section === "outcome" ? "Edit outcome" : "Edit components";
+
   return (
-    <form
-      className="details-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save();
-      }}
-      onKeyDown={(e) => {
-        // Keep typing out of the app's shortcuts (j/k, /, Space…).
-        e.stopPropagation();
-        if (e.key === "Escape") onCancel();
-      }}
-    >
-      <div className="details-row">
-        <span className="details-label">Outcome</span>
-        <div className="segmented" role="radiogroup" aria-label="Outcome">
-          {OUTCOMES.map((o) => (
-            <button type="button" key={o} role="radio" aria-checked={outcome === o} className={outcome === o ? "on" : ""} onClick={() => setOutcome(o)}>
-              {OUTCOME_LABEL[o]}
-            </button>
-          ))}
+    <div className="sheet-backdrop" onClick={onCancel}>
+      <form
+        className="sheet details-form"
+        role="dialog"
+        aria-label={title}
+        // Keeps focus in the dialog when its text is clicked, so keys still stop here.
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+        onKeyDown={(e) => {
+          // Keep typing out of the app's shortcuts (j/k, /, Space…).
+          e.stopPropagation();
+          if (e.key === "Escape") onCancel();
+        }}
+      >
+        <h2>{title}</h2>
+        {section === "outcome" ? (
+          <>
+            <div className="details-row">
+              <span className="details-label">Outcome</span>
+              <div className="segmented" role="radiogroup" aria-label="Outcome">
+                {OUTCOMES.map((o) => (
+                  <button type="button" key={o} role="radio" aria-checked={outcome === o} className={outcome === o ? "on" : ""} onClick={() => setOutcome(o)}>
+                    {OUTCOME_LABEL[o]}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label>
+              Why
+              <input value={outcomeNote} onChange={(e) => setOutcomeNote(e.target.value)} placeholder="Why it succeeded or didn't" autoFocus />
+            </label>
+          </>
+        ) : (
+          <label>
+            Components
+            <input value={components} onChange={(e) => setComponents(e.target.value)} placeholder="Paths or packages, comma-separated: packages/api, apps/web" autoFocus />
+          </label>
+        )}
+        {err && <div className="sheet-err">{err}</div>}
+        <div className="notice-actions">
+          <button type="button" className="ghost" onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="submit" className="primary" disabled={saving}>
+            Save
+          </button>
         </div>
-      </div>
-      <label>
-        Why
-        <input value={outcomeNote} onChange={(e) => setOutcomeNote(e.target.value)} placeholder="Why it succeeded or didn't" autoFocus />
-      </label>
-      <label>
-        Components
-        <input value={components} onChange={(e) => setComponents(e.target.value)} placeholder="Paths or packages, comma-separated: packages/api, apps/web" />
-      </label>
-      {err && <div className="sheet-err">{err}</div>}
-      <div className="details-actions">
-        <button type="submit" className="primary" disabled={saving}>
-          Save
-        </button>
-        <button type="button" className="ghost" onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-    </form>
+      </form>
+    </div>
   );
 }
 

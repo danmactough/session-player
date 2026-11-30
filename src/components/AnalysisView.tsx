@@ -78,9 +78,9 @@ export function AnalysisView({ sessions, scope, notes, outcomeFilter, kindFilter
 
   return (
     <div className="stats-view">
-      <header className="stats-head" data-tauri-drag-region>
-        <h1 data-tauri-drag-region>Statistics</h1>
-        <p className="dim" data-tauri-drag-region>
+      <header className="stats-head">
+        <h1>Statistics</h1>
+        <p className="dim">
           {scope === "selection"
             ? `Counts cover the ${st.sessions} selected ${st.sessions === 1 ? "session" : "sessions"}. Press Esc to count every session in the list again.`
             : `Counts cover the ${st.sessions} ${st.sessions === 1 ? "session" : "sessions"} the list shows. Click an outcome or annotation type to narrow the list to it.`}

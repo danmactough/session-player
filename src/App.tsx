@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, onServerEvent } from "./api";
-import { message, onMenuEvent } from "./lib/native";
+import { api, onServerEvent, pullToLocal } from "./api";
+import { chooseFolder, isApp, localServerConnection, message, onMenuEvent } from "./lib/native";
+import { FetchTransport } from "./lib/transport";
+import { useServer } from "./lib/useServer";
 import type { AnnotationKind, IndexStats, NoteSummary, OnConflict, Outcome, SearchHit, SessionRow, SortKey, Source } from "./types";
 import { KINDS, KIND_LABEL, OUTCOME_LABEL, sessionKey } from "./lib/notes";
 import { FilterMenu } from "./components/FilterMenu";
@@ -29,7 +31,6 @@ import { ShortcutsSheet } from "./components/ShortcutsSheet";
 import { ExportSheet } from "./components/ExportSheet";
 import { ImportSheet, type ImportState } from "./components/ImportSheet";
 import { Menu } from "./components/Menu";
-import { SourceIcon } from "./components/AppIcon";
 import { applyTheme, storedTheme, type Theme } from "./lib/theme";
 import { ProjectNav, type ProjectSummary } from "./components/ProjectNav";
 import { UpdateBanner } from "./components/UpdateBanner";
@@ -220,6 +221,25 @@ export default function App() {
     // Keep the text while it fades out.
     noticeTimer.current = window.setTimeout(() => setNotice((n) => ({ ...n, shown: false })), ms);
   }, []);
+  const { server } = useServer();
+  // Copies the remote project's sessions into this computer's library, under a checkout the user
+  // picks here, through the local server's `pull`.
+  const pullProject = async (remoteProject: string) => {
+    const project = await chooseFolder({ title: `Choose this computer's checkout of ${remoteProject}` });
+    if (!project) return;
+    // Stays up until the result replaces it.
+    showNotice("Pulling…", 10 * 60_000);
+    try {
+      const c = await localServerConnection();
+      const local = new FetchTransport({ baseUrl: c.url, token: c.token });
+      const pulled = await pullToLocal({ server: server.name, project, local });
+      const n = pulled.sessions.added + pulled.sessions.replaced;
+      showNotice(n ? `Pulled ${n} ${n === 1 ? "session" : "sessions"}` : "Nothing new to pull", NOTICE_MS);
+    } catch (e) {
+      showNotice(`Couldn't pull: ${e}`, 8000);
+      api.log("error", `pull from ${server.name} into ${project}: ${e}`);
+    }
+  };
   const [sheet, setSheet] = useState(false);
   const [help, setHelp] = useState(false);
   const [exporting, setExporting] = useState<SessionRow | null>(null);
@@ -801,12 +821,6 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [rows, list, p.selected, select, overlay, picked.size, picking, clickRow, clearPicked, setPicked, reading, reportList, p.openReport, update, canAnalyze, choosing, startChoosing, stopChoosing]);
 
-  const toggleSource = (s: Source) => {
-    const has = p.sources.includes(s);
-    const next = has ? p.sources.filter((x) => x !== s) : [...p.sources, s];
-    update({ sources: next.length ? next : ALL_SOURCES });
-  };
-
   const counts = useMemo(() => {
     const c: Record<Source, number> = { claude: 0, codex: 0, pi: 0 };
     for (const s of sessions ?? []) if (p.showSub || !s.is_subagent) c[s.source]++;
@@ -951,7 +965,36 @@ export default function App() {
 
   return (
     <div className={`app ${reading ? "reading" : ""} ${view === "insights" && building ? "choosing-report" : ""}`}>
-      <nav className="nav" aria-label="Views" data-tauri-drag-region>
+      <header className={`topbar ${isApp ? "in-app" : ""}`} data-tauri-drag-region>
+        <span className="brand" data-tauri-drag-region>
+          session<span className="brand-dot">·</span>player
+        </span>
+        {/* A report being read has no session list for a search to narrow. */}
+        {!reading && (
+          <div className="search" onClick={() => searchRef.current?.focus()}>
+            <input
+              ref={searchRef}
+              placeholder={p.projects.length ? `Search ${selectionName}` : "Search all projects"}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  if (query) setQuery("");
+                  else (e.target as HTMLInputElement).blur();
+                }
+              }}
+            />
+            {query ? (
+              <button className="search-clear" aria-label="Clear search" title="Clear search (Esc)" onClick={clearSearch}>
+                ×
+              </button>
+            ) : (
+              <kbd>⌘K</kbd>
+            )}
+          </div>
+        )}
+      </header>
+      <nav className="nav" aria-label="Views">
         {NAV.map((n) => (
           <button
             key={n.view}
@@ -983,13 +1026,8 @@ export default function App() {
       </nav>
       {view === "insights" && (
         <aside className="rail insights-rail">
-          <div className="rail-top" data-tauri-drag-region>
-            <span className="brand" data-tauri-drag-region>
-              session<span className="brand-dot">·</span>player
-            </span>
-          </div>
           <div className="build-area">
-            <div className="build-title">New Insight Report</div>
+            <h2 className="column-title">New Insight Report</h2>
             <p className="build-note">
               Claude reads the analyses of the sessions you choose and reports the patterns it finds, with recommended changes. Sessions that
               haven&rsquo;t been analyzed yet are analyzed first.
@@ -1051,82 +1089,65 @@ export default function App() {
       )}
       {/* Choosing sessions for a report narrows them by project and source, as the other views do. */}
       {(view !== "insights" || building) && (
-        <aside className={`rail ${view === "insights" ? "project-rail" : ""}`}>
-          <div className="rail-top" data-tauri-drag-region>
-            {view !== "insights" && (
-              <span className="brand" data-tauri-drag-region>
-                session<span className="brand-dot">·</span>player
-              </span>
-            )}
-          </div>
-          <div className="search" onClick={() => searchRef.current?.focus()}>
-            <input
-              ref={searchRef}
-              placeholder={p.projects.length ? `Search ${selectionName}` : "Search all projects"}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  if (query) setQuery("");
-                  else (e.target as HTMLInputElement).blur();
+        <aside className="rail project-rail">
+          <div className="mid-head">
+            {server.kind === "remote" && p.projects.length === 1 && (
+              <Menu
+                className="actions-menu column-menu"
+                label="Project actions"
+                title="Project actions"
+                value={"none" as "pull" | "none"}
+                options={[{ key: "pull", label: "Pull project here…" }]}
+                onChange={() => void pullProject(p.projects[0])}
+                trigger={
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <circle cx="5" cy="12" r="1.8" />
+                    <circle cx="12" cy="12" r="1.8" />
+                    <circle cx="19" cy="12" r="1.8" />
+                  </svg>
                 }
-              }}
-            />
-            {query ? (
-              <button className="search-clear" aria-label="Clear search" title="Clear search (Esc)" onClick={clearSearch}>
-                ×
-              </button>
-            ) : (
-              <kbd>⌘K</kbd>
+              />
             )}
-          </div>
-
-          <div className="sources">
-            {ALL_SOURCES.map((s) => {
-              const on = p.sources.includes(s);
-              const alone = on && p.sources.length === 1;
-              const label = SOURCE_LABEL[s];
-              return (
-                <div key={s} className={`srcpill-wrap ${alone ? "" : "can-only"}`}>
-                  <button
-                    className={`srcpill src-${s} ${on ? "on" : ""}`}
-                    onClick={(e) => (e.altKey ? update({ sources: [s] }) : toggleSource(s))}
-                    title={alone ? "Show all agents" : `${on ? "Hide" : "Show"} ${label} sessions (⌥-click to show only ${label})`}
-                  >
-                    <SourceIcon source={s} />
-                    {label}
-                    <span className="n">{counts[s]}</span>
-                  </button>
-                  {!alone && (
-                    <button className="srcpill-only" onClick={() => update({ sources: [s] })} title={`Show only ${label}`} aria-label={`Show only ${label}`}>
-                      only
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-            <button
-              className={`srcpill filter-pill ${p.errorsOnly ? "on" : ""}`}
-              onClick={() => update({ errorsOnly: !p.errorsOnly })}
-              aria-pressed={p.errorsOnly}
-              title="Show only sessions with errors"
-            >
-              <span className="sdot err" />
-              Only with errors
-              <span className="n">{errorSessions}</span>
-            </button>
-          </div>
-
-          <div className="rail-section">
-            <span>Projects</span>
-            <Menu
-              className="proj-sort"
-              label="Sort projects"
-              title="Sort projects (drag a project to arrange by hand)"
-              value={p.projectSort}
-              options={PROJECT_SORTS}
-              onChange={(projectSort) => update({ projectSort })}
-            />
+            <h2 className="column-title">Projects</h2>
+            <div className="mid-subrow">
+              <span className="mid-sub">
+                {visibleProjects.length} {visibleProjects.length === 1 ? "project" : "projects"}
+              </span>
+            </div>
+            <div className="mid-filters">
+              <div className="mid-filter-menus">
+                <FilterMenu
+                  groups={[
+                    {
+                      key: "agent",
+                      label: "Agent",
+                      options: ALL_SOURCES.map((s) => ({ key: s, label: SOURCE_LABEL[s], hint: counts[s] })),
+                      // Every agent shown is the same as no agent filter.
+                      value: p.sources.length === ALL_SOURCES.length ? [] : p.sources,
+                      onChange: (v) => update({ sources: v.length ? (v as Source[]) : ALL_SOURCES }),
+                    },
+                    {
+                      key: "errors",
+                      label: "Errors",
+                      options: [{ key: "only", label: "Only with errors", hint: errorSessions }],
+                      value: p.errorsOnly ? ["only"] : [],
+                      onChange: (v) => update({ errorsOnly: v.length > 0 }),
+                    },
+                  ]}
+                  onClearAll={() => update({ sources: ALL_SOURCES, errorsOnly: false })}
+                />
+              </div>
+              <div className="mid-list-tools">
+                <Menu
+                  className="caps-sort"
+                  label="Sort projects"
+                  title="Sort projects (drag a project to arrange by hand)"
+                  value={p.projectSort}
+                  options={PROJECT_SORTS}
+                  onChange={(projectSort) => update({ projectSort })}
+                />
+              </div>
+            </div>
           </div>
           {projects.length > 8 && (
             <div className="proj-filter" onClick={() => projectFilterRef.current?.focus()}>
@@ -1175,14 +1196,34 @@ export default function App() {
 
       {!reading && (
         <section className="middle">
-            <div className="mid-head" data-tauri-drag-region>
-              <div className="mid-title" data-tauri-drag-region>
-                <h2 data-tauri-drag-region>
+            <div className="mid-head">
+              <Menu
+                className="actions-menu column-menu"
+                label="Actions"
+                title="Actions"
+                value={"none" as ListAction}
+                options={listActions}
+                onChange={(a) => {
+                  if (a === "analyze") {
+                    if (choosing) stopChoosing();
+                    else startChoosing();
+                  } else if (a === "import") chooseBundle();
+                }}
+                trigger={
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <circle cx="5" cy="12" r="1.8" />
+                    <circle cx="12" cy="12" r="1.8" />
+                    <circle cx="19" cy="12" r="1.8" />
+                  </svg>
+                }
+              />
+              <div className="mid-title">
+                <h2>
                   {view === "insights" ? "Choose sessions" : searching ? "Results" : p.projects.length ? selectionName : "All sessions"}
                 </h2>
 
-                <div className="mid-subrow" data-tauri-drag-region>
-                  <span className="mid-sub" data-tauri-drag-region>
+                <div className="mid-subrow">
+                  <span className="mid-sub">
                     {searching
                       ? `${list.length} ${list.length === 1 ? "session matches" : "sessions match"} “${query.trim()}”`
                       : p.projects.length === 1
@@ -1238,44 +1279,19 @@ export default function App() {
                         onChange={(sort) => update({ sort })}
                       />
                     )}
-                    <Menu
-                      className="actions-menu"
-                      label="Actions"
-                      title="Actions"
-                      value={"none" as ListAction}
-                      options={listActions}
-                      onChange={(a) => {
-                        if (a === "analyze") {
-                          if (choosing) stopChoosing();
-                          else startChoosing();
-                        } else if (a === "import") chooseBundle();
-                      }}
-                      trigger={
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                          <circle cx="5" cy="12" r="1.8" />
-                          <circle cx="12" cy="12" r="1.8" />
-                          <circle cx="19" cy="12" r="1.8" />
-                        </svg>
-                      }
-                    />
                   </div>
                 </div>
               </div>
-              {searching && (
+              {searching && p.projects.length > 0 && (
                 <div className="mid-controls">
-                  {p.projects.length > 0 && (
-                    <div className="segmented" role="radiogroup" aria-label="Search scope">
-                      <button role="radio" aria-checked={!searchAll} className={!searchAll ? "on" : ""} onClick={() => setSearchAll(false)}>
-                        {selectionName} <span className="n">{matchCounts.project}</span>
-                      </button>
-                      <button role="radio" aria-checked={searchAll} className={searchAll ? "on" : ""} onClick={() => setSearchAll(true)}>
-                        All projects <span className="n">{matchCounts.all}</span>
-                      </button>
-                    </div>
-                  )}
-                  <button className="clear-link" onClick={clearSearch}>
-                    Clear search
-                  </button>
+                  <div className="segmented" role="radiogroup" aria-label="Search scope">
+                    <button role="radio" aria-checked={!searchAll} className={!searchAll ? "on" : ""} onClick={() => setSearchAll(false)}>
+                      {selectionName} <span className="n">{matchCounts.project}</span>
+                    </button>
+                    <button role="radio" aria-checked={searchAll} className={searchAll ? "on" : ""} onClick={() => setSearchAll(true)}>
+                      All projects <span className="n">{matchCounts.all}</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -1365,13 +1381,13 @@ export default function App() {
               }}
             />
           ) : (
-            <div className="placeholder" data-tauri-drag-region>
+            <div className="placeholder">
               <div className="ph-mark">¶</div>
               <p>{reports.list.length ? "Pick a report to read it, or click Create for a new one." : "No reports yet. Click Create to start one."}</p>
             </div>
           ))}
         {/* While a report is being built, this pane stays empty for now. */}
-        {view === "insights" && building && <div className="placeholder" data-tauri-drag-region />}
+        {view === "insights" && building && <div className="placeholder" />}
         {view === "statistics" && (
           <AnalysisView
             // Picked sessions narrow the counts the way picking projects narrows the list.
@@ -1412,7 +1428,7 @@ export default function App() {
               }}
             />
           ) : (
-            <div className="placeholder" data-tauri-drag-region>
+            <div className="placeholder">
               <div className="ph-mark">¶</div>
               <p>Pick a session to read it.</p>
               {sessions && sessions.length > 0 && (

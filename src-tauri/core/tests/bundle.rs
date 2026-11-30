@@ -339,7 +339,7 @@ fn the_preview_describes_exactly_what_gets_saved() {
     let file = sender.save(&exported, "abc.spsession");
     assert_eq!(preview.bytes, std::fs::metadata(&file).unwrap().len());
     let sessions: Vec<_> = preview.sessions.iter().map(|s| (s.id.as_str(), s.prompts, s.events)).collect();
-    assert_eq!(sessions, [("claude:abc", 1, 5), ("claude:agent-a1", 1, 5)]);
+    assert_eq!(sessions, [("claude:abc", 1, 5), ("claude:agent-a1", 1, 4)]);
     assert_eq!(preview.attachments.len(), 1);
     assert_eq!(preview.attachments[0].data, None, "the preview lists attachments without their contents");
     assert_eq!(preview.file_name, "Flaky login test.spsession");

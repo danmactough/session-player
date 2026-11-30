@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 export interface FilterGroup {
   key: string;
   label: string;
-  options: { key: string; label: string }[];
+  options: { key: string; label: string; hint?: ReactNode }[];
   /** The options chosen; empty means the group doesn't filter. */
   value: string[];
   onChange: (value: string[]) => void;
@@ -15,8 +15,7 @@ interface Props {
 }
 
 /**
- * One "Filter" menu for the session list: each group (Analyzed, Outcome,
- * Annotation type) opens a submenu of options to tick, several at once. The
+ * One "Filter" menu for a column's list: each group opens a submenu of options to tick, several at once. The
  * menu stays open while options are ticked. With any filter on, the button
  * shows how many, and an × beside it clears them all.
  */
@@ -146,6 +145,7 @@ export function FilterMenu({ groups, onClearAll }: Props) {
                       >
                         <span className="check">{on ? "✓" : ""}</span>
                         {o.label}
+                        {o.hint !== undefined && <span className="menu-hint">{o.hint}</span>}
                       </li>
                     );
                   })}

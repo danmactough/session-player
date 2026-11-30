@@ -1064,6 +1064,7 @@ mark {
   user-select: text;
 }
 .t-eyebrow {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2269,15 +2270,11 @@ mark {
   font-size: 11.5px;
 }
 
-.t-fold {
-  position: relative;
-}
-/* Floats in the header's left padding, beside the first line of the summary
-   (or of the buttons while the summary is hidden). */
+/* Floats in the header's left padding, centered on the breadcrumbs' first line. */
 .collapse-toggle {
   position: absolute;
-  left: -30px;
-  top: 0;
+  left: -26px;
+  top: -4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2288,15 +2285,10 @@ mark {
   border-radius: 5px;
   background: none;
   color: var(--muted);
+  font-size: 10px;
 }
-/* With the summary hidden, the buttons move up to the line the toggle
-   marks, so the toggle stays put and is centered on them. */
 .t-fold.collapsed .t-actions {
   margin-top: 6px;
-}
-/* That margin is 2px under the first prompt's, which the fold's top follows. */
-.t-fold.collapsed .collapse-toggle {
-  top: 2px;
 }
 .collapse-toggle:hover {
   border-color: var(--line);

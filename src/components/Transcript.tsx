@@ -521,6 +521,15 @@ export function Transcript({
           />
           <h1 className="t-title">{session.title}</h1>
           <div className="t-eyebrow">
+            <button
+              className="collapse-toggle"
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? "Show the summary" : "Hide the summary"}
+              title={collapsed ? "Show the summary" : "Hide the summary"}
+              onClick={() => onCollapse(!collapsed)}
+            >
+              <span className="caret">{collapsed ? "▸" : "▾"}</span>
+            </button>
             <span className={`src src-${session.source}`}>
               <SourceIcon source={session.source} />
               {SOURCE_LABEL[session.source]}
@@ -538,29 +547,7 @@ export function Transcript({
             {session.imported_from && <span className="tag">imported from {session.imported_from}</span>}
             {session.from_bundle && <span className="tag">imported bundle</span>}
           </div>
-          {/* The toggle sits in the margin beside whatever comes first: the summary, or the buttons when it's hidden. */}
           <div className={`t-fold ${collapsed ? "collapsed" : ""}`}>
-            <button
-              className="collapse-toggle"
-              aria-expanded={!collapsed}
-              aria-label={collapsed ? "Show the summary" : "Hide the summary"}
-              title={collapsed ? "Show the summary" : "Hide the summary"}
-              onClick={() => onCollapse(!collapsed)}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                {collapsed ? (
-                  <>
-                    <path d="m7 15 5 5 5-5" />
-                    <path d="m7 9 5-5 5 5" />
-                  </>
-                ) : (
-                  <>
-                    <path d="m7 20 5-5 5 5" />
-                    <path d="m7 4 5 5 5-5" />
-                  </>
-                )}
-              </svg>
-            </button>
             {!collapsed && (
               <div className="t-summary">
                 {session.title_source !== "prompt" && promptPreview && <p className="t-prompt">{promptPreview}</p>}

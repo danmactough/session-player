@@ -535,6 +535,19 @@ mod tests {
     }
 
     #[test]
+    fn claude_pasted_images_belong_to_their_prompt() {
+        let path = std::env::temp_dir().join(format!("sp-pasted-image-{}.jsonl", std::process::id()));
+        let image = r#"{"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGk="}}"#;
+        let line = |content: String| format!(r#"{{"type":"user","timestamp":"2026-01-01T00:00:00Z","message":{{"role":"user","content":[{content}]}}}}"#);
+        let with_text = line(format!(r#"{image},{{"type":"text","text":"[Image #1] fix this"}},{image}"#));
+        std::fs::write(&path, format!("{with_text}\n{}\n", line(image.to_string()))).unwrap();
+        let parsed = super::claude::parse(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let prompts: Vec<_> = parsed.events.iter().map(|e| (e.text.as_str(), e.images.len())).collect();
+        assert_eq!(prompts, [("[Image #1] fix this", 2), ("", 1)]);
+    }
+
+    #[test]
     fn plain_prompts_are_unchanged() {
         assert_eq!(normalize_prompt("  fix the flaky test  "), "fix the flaky test");
     }

@@ -143,6 +143,9 @@ fn handle_message(
         match content {
             Value::String(s) => push_user_text(p, s, ts, sidechain),
             Value::Array(blocks) => {
+                let first = p.events.len();
+                // A pasted image is its own block beside the prompt's text; both are one prompt.
+                let mut pasted = Vec::new();
                 for b in blocks {
                     match str_of(b, "type") {
                         Some("text") => {
@@ -151,10 +154,7 @@ fn handle_message(
                             }
                         }
                         Some("image") => {
-                            let mut e = Event::new(EventKind::User, ts, "");
-                            content_text(&Value::Array(vec![b.clone()]), &mut e.images);
-                            e.sidechain = sidechain;
-                            p.events.push(e);
+                            content_text(b, &mut pasted);
                         }
                         Some("tool_result") => {
                             let mut e = Event::new(EventKind::ToolResult, ts, "");
@@ -174,6 +174,17 @@ fn handle_message(
                             p.events.push(e);
                         }
                         _ => {}
+                    }
+                }
+                if !pasted.is_empty() {
+                    match p.events[first..].iter_mut().find(|e| e.kind == EventKind::User) {
+                        Some(e) => e.images = pasted,
+                        None => {
+                            let mut e = Event::new(EventKind::User, ts, "");
+                            e.images = pasted;
+                            e.sidechain = sidechain;
+                            p.events.push(e);
+                        }
                     }
                 }
             }

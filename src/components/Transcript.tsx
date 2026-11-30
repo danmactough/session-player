@@ -501,11 +501,16 @@ export function Transcript({
 
   const elapsed = (session.updated_at ?? 0) - (session.started_at ?? 0);
   const totalIn = session.input_tokens + session.cache_read_tokens;
+  // The first line with any text once the agents' image placeholders and Markdown images are gone.
+  const promptPreview = session.first_prompt
+    ?.split("\n")
+    .map((l) => l.replace(/\[Image(?: #\d+)?(?::[^\]]*)?\]|!\[[^\]]*\]\([^)]*\)/g, "").trim())
+    .find(Boolean);
 
   return (
     <RemoteImages.Provider value={!session.from_bundle}>
       <div className="transcript">
-        <header className="t-head" data-tauri-drag-region>
+        <header className="t-head">
           <TranscriptMenu
             session={session}
             choice={openWith}
@@ -514,7 +519,17 @@ export function Transcript({
             onExport={onExport}
             onRemove={session.from_bundle ? () => void removeImported(session, children) : undefined}
           />
+          <h1 className="t-title">{session.title}</h1>
           <div className="t-eyebrow">
+            <button
+              className="collapse-toggle"
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? "Show the summary" : "Hide the summary"}
+              title={collapsed ? "Show the summary" : "Hide the summary"}
+              onClick={() => onCollapse(!collapsed)}
+            >
+              <span className="caret">{collapsed ? "▸" : "▾"}</span>
+            </button>
             <span className={`src src-${session.source}`}>
               <SourceIcon source={session.source} />
               {SOURCE_LABEL[session.source]}
@@ -532,35 +547,10 @@ export function Transcript({
             {session.imported_from && <span className="tag">imported from {session.imported_from}</span>}
             {session.from_bundle && <span className="tag">imported bundle</span>}
           </div>
-          <h1 className="t-title">{session.title}</h1>
-          {/* The toggle sits in the margin beside whatever comes first: the summary, or the buttons when it's hidden. */}
           <div className={`t-fold ${collapsed ? "collapsed" : ""}`}>
-            <button
-              className="collapse-toggle"
-              aria-expanded={!collapsed}
-              aria-label={collapsed ? "Show the summary" : "Hide the summary"}
-              title={collapsed ? "Show the summary" : "Hide the summary"}
-              onClick={() => onCollapse(!collapsed)}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                {collapsed ? (
-                  <>
-                    <path d="m7 15 5 5 5-5" />
-                    <path d="m7 9 5-5 5 5" />
-                  </>
-                ) : (
-                  <>
-                    <path d="m7 20 5-5 5 5" />
-                    <path d="m7 4 5 5 5-5" />
-                  </>
-                )}
-              </svg>
-            </button>
             {!collapsed && (
               <div className="t-summary">
-                {session.title_source !== "prompt" && session.first_prompt && (
-                  <p className="t-prompt">{session.first_prompt.split("\n").find((l) => l.trim()) ?? ""}</p>
-                )}
+                {session.title_source !== "prompt" && promptPreview && <p className="t-prompt">{promptPreview}</p>}
                 <Analysis
                   sessionKey={key}
                   meta={notes.meta}
@@ -895,8 +885,8 @@ const BlockView = memo(function BlockView({
             <span>{b.ev.sidechain ? "Delegated" : `Prompt ${b.turn}`}</span>
             <time>{clock(b.ev.ts)}</time>
           </div>
-          {b.ev.text && <UserText text={b.ev.text} />}
           <Images images={b.ev.images} />
+          {b.ev.text && <UserText text={b.ev.text} />}
         </section>
       );
     case "assistant":
@@ -1248,7 +1238,7 @@ type PromptPart =
   | { kind: "file"; name: string; note: string; body: string }
   | { kind: "tabs"; paths: string[] };
 
-/** A user prompt, with attached files shown as cards. */
+/** A user prompt, with attached files shown as cards above its text. */
 function UserText({ text }: { text: string }) {
   const parts: PromptPart[] = [];
   let at = 0;
@@ -1261,6 +1251,8 @@ function UserText({ text }: { text: string }) {
   }
   const rest = text.slice(at).trim();
   if (rest) parts.push({ kind: "text", text: rest });
+  // Agents put attachments before or after what was typed.
+  parts.sort((a, b) => Number(a.kind === "text") - Number(b.kind === "text"));
   return (
     <>
       {parts.map((p, i) =>

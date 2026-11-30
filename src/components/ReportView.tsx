@@ -91,8 +91,31 @@ export function ReportView({ id, onOpenSession, canOpenSession, onDeleted, onOpe
     // The model wrote this text; it never loads anything from the web.
     <RemoteImages.Provider value={false}>
       <div className="report-view">
-        <header className="report-head" data-tauri-drag-region>
-          {/* The header's empty space drags the window; its text is selectable. */}
+        {/* Top right, like the transcript's ⋯ menu. */}
+        <Menu<"copy" | "save" | "delete" | "none">
+          className="actions-menu report-menu"
+          label="Report actions"
+          title="Report actions"
+          value="none"
+          options={[
+            { key: "copy", label: "Copy as Markdown" },
+            { key: "save", label: "Save as .md…" },
+            { key: "delete", label: "Delete…" },
+          ]}
+          onChange={(a) => {
+            if (a === "copy") void copy();
+            else if (a === "save") void saveFile();
+            else if (a === "delete") void remove();
+          }}
+          trigger={
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <circle cx="5" cy="12" r="1.8" />
+              <circle cx="12" cy="12" r="1.8" />
+              <circle cx="19" cy="12" r="1.8" />
+            </svg>
+          }
+        />
+        <header className="report-head">
           <h1>{report.title}</h1>
           <p className="dim">
             {fullDate(report.created_at)} · {report.sessions.length} {report.sessions.length === 1 ? "session" : "sessions"} ·{" "}
@@ -106,30 +129,6 @@ export function ReportView({ id, onOpenSession, canOpenSession, onDeleted, onOpe
               </>
             )}
           </p>
-          {/* Top right, like the transcript's ⋯ menu. */}
-          <Menu<"copy" | "save" | "delete" | "none">
-            className="actions-menu report-menu"
-            label="Report actions"
-            title="Report actions"
-            value="none"
-            options={[
-              { key: "copy", label: "Copy as Markdown" },
-              { key: "save", label: "Save as .md…" },
-              { key: "delete", label: "Delete…" },
-            ]}
-            onChange={(a) => {
-              if (a === "copy") void copy();
-              else if (a === "save") void saveFile();
-              else if (a === "delete") void remove();
-            }}
-            trigger={
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <circle cx="5" cy="12" r="1.8" />
-                <circle cx="12" cy="12" r="1.8" />
-                <circle cx="19" cy="12" r="1.8" />
-              </svg>
-            }
-          />
           {showFocus && report.focus && <p className="report-focus-text">{report.focus}</p>}
           {notice && <p className="report-notice">{notice}</p>}
         </header>

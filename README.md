@@ -24,7 +24,7 @@
 
 ## Usage
 
-<img src="docs/images/overview-light.png" alt="Session Player showing view icons on the left edge, agent and project filters beside them, a list of sessions in the middle, and a session's outcome, annotations and transcript on the right">
+<img src="docs/images/overview-light.png" alt="Session Player showing view icons on the left edge, a project column beside them, a list of sessions in the middle, and a session's outcome, annotations and transcript on the right">
 
 The icons on the window's left edge switch between three views: **Transcripts** for reading sessions, **Statistics** for counts across them, and **Insights** for reports.
 
@@ -49,7 +49,7 @@ Session Player finds sessions in the usual folders for Claude Code, Codex and pi
 
 ### Find a session
 
-The sidebar narrows the list by agent and project; `⌘`-click to choose several. **Only with errors** keeps sessions that hit an error. Subagents, forks and pi branches are grouped under the session they came from.
+The **Projects** column narrows the list by project; `⌘`-click to choose several. Its **Filter** menu narrows by agent, or with **Only with errors** keeps sessions that hit an error. Subagents, forks and pi branches are grouped under the session they came from.
 
 ### Search
 
@@ -296,7 +296,7 @@ Supporting a new agent means teaching the backend to read its session files, the
 3. **Find its sessions.** Add its session folder to `default_roots` in `src-tauri/core/src/index.rs`. If it keeps titles or other details outside the session file, read them in `enrich`. If it runs sessions in worktrees, fold them into their repository in `project_of`.
 4. **Add the sidebar filter and icon.**
    - `src/types.ts`: add it to `Source`.
-   - `src/App.tsx`: add it to `ALL_SOURCES`, which creates the button at the top left, and to the zero counts.
+   - `src/App.tsx`: add it to `ALL_SOURCES`, which adds it to the Projects column's **Filter** menu, and to the zero counts.
    - `src/components/ProjectNav.tsx`: add it to `SOURCES`, which draws the colored dots on each project.
    - `src/lib/format.ts`: add its name to `SOURCE_LABEL`.
    - `src/components/AppIcon.tsx`: add its glyph to `GLYPHS` and `GLYPH_FOR`.
@@ -367,7 +367,7 @@ When none exist, the label comes from the first prompt that has at least three w
 
 #### Session list
 
-Changing what a list shows (project, project filter, agent toggles, **Only with errors**, sort, search) starts it at the top. Changes that happen under you (expanding a session, new sessions arriving, hiding or dragging a project) keep the top-most visible row in place and reflow the rest around it.
+Changing what a list shows (project, project filter, agent and error filters, sort, search) starts it at the top. Changes that happen under you (expanding a session, new sessions arriving, hiding or dragging a project) keep the top-most visible row in place and reflow the rest around it.
 
 #### Transcripts
 

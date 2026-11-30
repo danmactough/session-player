@@ -6,9 +6,11 @@ mod probe;
 mod pull;
 mod store;
 
-use std::io::Read;
+use std::io::{ErrorKind, IoSlice, Read};
 use std::net::Ipv6Addr;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::task::{Context as TaskContext, Poll};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
@@ -26,7 +28,7 @@ use rustls::{DigitallySignedStruct, SignatureScheme};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use session_player_core::ops::{API_MINOR, API_VERSION, ApiError, ErrorCode, HelloResponse, Op, PushedEvent, RawBody, RawData, ServerEvent};
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::runtime::Runtime;
 
 pub use pairing::{ConnectParams, PairedServer, PairingString, connect};
@@ -352,9 +354,53 @@ fn full(bytes: Bytes) -> RequestBody {
 }
 
 async fn handshake<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(io: S) -> Result<SendRequest<RequestBody>, hyper::Error> {
-    let (sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(io)).await?;
+    let (sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(KeepReading(io))).await?;
     tokio::spawn(connection);
     Ok(sender)
+}
+
+/// A connection whose failed writes don't end it. A server that refuses an upload answers and
+/// closes while the client is still sending, and hyper drops the connection at the first failed
+/// write, even with the answer waiting to be read. Holding the failed write lets hyper read the
+/// answer; with none to read, reading ends the connection.
+struct KeepReading<S>(S);
+
+/// Pending in place of an error saying the other end closed. Nothing wakes the writer: the reader
+/// finishes the exchange.
+fn hold_if_closed<T>(written: Poll<std::io::Result<T>>) -> Poll<std::io::Result<T>> {
+    match written {
+        Poll::Ready(Err(e)) if matches!(e.kind(), ErrorKind::BrokenPipe | ErrorKind::ConnectionReset) => Poll::Pending,
+        other => other,
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for KeepReading<S> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for KeepReading<S> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+        hold_if_closed(Pin::new(&mut self.0).poll_write(cx, buf))
+    }
+
+    fn poll_write_vectored(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>, bufs: &[IoSlice<'_>]) -> Poll<std::io::Result<usize>> {
+        hold_if_closed(Pin::new(&mut self.0).poll_write_vectored(cx, bufs))
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.0.is_write_vectored()
+    }
+
+    /// TLS buffers writes, so over it a closed connection can first show here.
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<std::io::Result<()>> {
+        hold_if_closed(Pin::new(&mut self.0).poll_flush(cx))
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx)
+    }
 }
 
 async fn collect(body: Incoming) -> Result<Vec<u8>, ApiError> {
@@ -564,4 +610,62 @@ pub fn check_compat(hello: &HelloResponse) -> Result<Compat, String> {
         std::cmp::Ordering::Greater => Compat::NewerServer,
         std::cmp::Ordering::Less => Compat::OlderServer,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::task::{Context, Waker};
+
+    use super::*;
+
+    /// A server that refused the request and closed: every write fails, and its answer can be read
+    /// only after one has, which is the order that used to lose it.
+    #[derive(Default)]
+    struct RefusedAndClosed {
+        write_failed: bool,
+        answered: bool,
+        reader: Option<Waker>,
+    }
+
+    impl AsyncRead for RefusedAndClosed {
+        fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+            if !self.write_failed {
+                self.reader = Some(cx.waker().clone());
+                return Poll::Pending;
+            }
+            if !self.answered {
+                self.answered = true;
+                buf.put_slice(b"HTTP/1.1 413 Payload Too Large\r\ncontent-length: 0\r\n\r\n");
+            }
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    impl AsyncWrite for RefusedAndClosed {
+        fn poll_write(mut self: Pin<&mut Self>, _: &mut Context<'_>, _: &[u8]) -> Poll<std::io::Result<usize>> {
+            self.write_failed = true;
+            if let Some(reader) = self.reader.take() {
+                reader.wake();
+            }
+            Poll::Ready(Err(ErrorKind::BrokenPipe.into()))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[test]
+    fn an_answer_is_read_after_sending_the_request_fails() {
+        let answer = Runtime::new().unwrap().block_on(async {
+            let mut sender = handshake(RefusedAndClosed::default()).await.unwrap();
+            let request = Request::builder().method(Method::POST).uri("/").body(full(Bytes::from_static(b"upload"))).unwrap();
+            tokio::time::timeout(Duration::from_secs(5), sender.send_request(request)).await.expect("no answer and no error")
+        });
+        assert_eq!(answer.expect("the answer was dropped").status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
 }

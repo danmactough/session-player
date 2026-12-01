@@ -100,6 +100,12 @@ pub fn roots(conn: &Connection) -> anyhow::Result<Vec<String>> {
     Ok(rows)
 }
 
+/// Whether a folder has ever been removed, which makes an empty list the user's choice.
+pub fn any_root_removed(conn: &Connection) -> anyhow::Result<bool> {
+    let removed: Option<String> = conn.query_row("SELECT value FROM settings WHERE key='roots.removed'", [], |r| r.get(0)).optional()?;
+    Ok(removed.is_some())
+}
+
 pub fn add_root(conn: &Connection, path: &str) -> anyhow::Result<()> {
     let now = chrono::Utc::now().timestamp_millis();
     conn.execute("INSERT OR IGNORE INTO roots(path, added_at) VALUES(?1, ?2)", params![path, now])?;
@@ -115,6 +121,7 @@ pub fn remove_root(conn: &mut Connection, path: &str) -> anyhow::Result<()> {
     )?;
     tx.execute("DELETE FROM sessions WHERE root=?1", [path])?;
     tx.execute("DELETE FROM files WHERE root=?1", [path])?;
+    tx.execute("INSERT OR IGNORE INTO settings(key, value) VALUES('roots.removed', '1')", [])?;
     tx.commit()?;
     Ok(())
 }

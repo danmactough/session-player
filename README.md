@@ -45,7 +45,7 @@ The app shows one server at a time. Once you've paired a server, a plug icon app
 
 ### Add your sessions
 
-Session Player finds sessions in the usual folders for Claude Code, Codex and pi on its own, and shows new ones as they're written. To add another folder, open **Settings** (`⌘,`).
+Session Player finds sessions in the usual folders for Claude Code, Codex and pi on its own, and shows new ones as they're written. To add another folder, open **Settings** (`⌘,`) on the machine that has the sessions, or run `sp folders add <folder>` there.
 
 ### Find a session
 
@@ -115,6 +115,8 @@ The commands:
 
 ```bash
 sp index                              # read new session files into the database (every command does this first)
+sp folders                            # list the folders sessions are read from
+sp folders add ~/work/sessions        # also: update <folder> <new folder>, remove <folder>
 sp sessions --since 7d                # the current repository's sessions from the last 7 days
 sp analyze                            # analyze the repository's most recently active session
 sp analyze 3f2a91c0                   # analyze one session, by the start of its id or by its file's path
@@ -184,6 +186,7 @@ sp unpair <device>                       # on the server: revoke one
 - `sp pull <name>` uses the paired server when `<name>` is one saved by `sp connect`, and SSH otherwise.
 - The server opens its network listener (port 47801) only while a device is paired or a pairing string is waiting to be used.
 - `sp pull`, `sp pair`, `sp devices` and `sp unpair` act on this machine's own server, so a paired device can't run them on it; `sp pull` refuses `--server`.
+- Only the machine with the sessions chooses which folders are read. Paired devices and browsers can list them (`sp --server studio folders`) but not change them.
 - `--allow-insecure-http` serves the network listener over plain HTTP, which sends tokens and sessions unencrypted. `sp serve` prints a warning when it does.
 
 ### Use it in a browser

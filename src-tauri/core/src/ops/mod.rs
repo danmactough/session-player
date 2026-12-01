@@ -314,9 +314,10 @@ pub enum Access {
     Anonymous,
     /// Never reachable over HTTP: `service` only.
     NotOverHttp,
-    /// Only for the local token on the loopback listener (DeviceId "local"): `pull`, `pair`,
-    /// `unpair` and `devices`. A paired device must not act with this machine's own credentials or
-    /// mint, list or revoke devices. Over HTTP any other caller gets 403.
+    /// Only for the local token on the loopback listener (DeviceId "local"): `add_root`,
+    /// `remove_root`, `pull`, `pair`, `unpair` and `devices`. A paired device must not choose which
+    /// of this machine's folders are indexed, act with this machine's own credentials or mint, list
+    /// or revoke devices. Over HTTP any other caller gets 403.
     LocalOnly,
 }
 
@@ -428,8 +429,8 @@ operations! {
 
         GET_ROOTS = "get_roots" (GetRootsRequest => Vec<RootInfo>) { body: Json, inline: false, access: Authenticated } => roots::get_roots;
         SUGGESTED_ROOTS = "suggested_roots" (SuggestedRootsRequest => Vec<String>) { body: Json, inline: false, access: Authenticated } => roots::suggested_roots;
-        ADD_ROOT = "add_root" (AddRootRequest => RootInfo) { body: Json, inline: false, access: Authenticated } => roots::add_root;
-        REMOVE_ROOT = "remove_root" (RemoveRootRequest => ()) { body: Json, inline: false, access: Authenticated } => roots::remove_root;
+        ADD_ROOT = "add_root" (AddRootRequest => RootInfo) { body: Json, inline: false, access: LocalOnly } => roots::add_root;
+        REMOVE_ROOT = "remove_root" (RemoveRootRequest => ()) { body: Json, inline: false, access: LocalOnly } => roots::remove_root;
 
         SEARCH = "search" (SearchRequest => Vec<index::SearchHit>) { body: Json, inline: false, access: Authenticated } => sessions::search;
         LOAD_SESSION = "load_session" (LoadSessionRequest => Vec<Event>) { body: Json, inline: false, access: Authenticated } => sessions::load_session;

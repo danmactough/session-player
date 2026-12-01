@@ -79,11 +79,11 @@ fn only_connect_is_anonymous_and_only_service_is_kept_off_http() {
 }
 
 #[test]
-fn only_pull_pair_unpair_and_devices_are_local_only() {
+fn only_folder_changes_pull_pair_unpair_and_devices_are_local_only() {
     let dir = TempDir::new("server-registry-local-only");
     let ctx = open(&dir);
 
-    assert_eq!(names_where(&ctx, |s| s.access == Access::LocalOnly), BTreeSet::from(["devices", "pair", "pull", "unpair"]));
+    assert_eq!(names_where(&ctx, |s| s.access == Access::LocalOnly), BTreeSet::from(["add_root", "devices", "pair", "pull", "remove_root", "unpair"]));
 }
 
 /// The body every 403 has, taken from a request with a Host this server doesn't answer.

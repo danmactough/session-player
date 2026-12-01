@@ -21,10 +21,10 @@ use session_player_client::{
 };
 use session_player_core::model::SessionRow;
 use session_player_core::ops::{
-    self, ACTION_RESPONSES, ACTION_VERDICTS, ANALYZE_SESSIONS, ActionResponseChange, ActionResponsesRequest, ActionVerdictsRequest, AnalyzeSessionsRequest,
+    self, ACTION_RESPONSES, ACTION_VERDICTS, ADD_ROOT, ANALYZE_SESSIONS, AddRootRequest, ActionResponseChange, ActionResponsesRequest, ActionVerdictsRequest, AnalyzeSessionsRequest,
     CANCEL_JOB, CancelJobRequest, Ctx, GENERATE_REPORT, GET_REPORT, GET_ROOTS, GenerateReportRequest, GetReportRequest, GetRootsRequest, HELLO, HelloRequest, Job,
     JobId, JobKind, JobState, LIST_REPORTS, LIST_SESSIONS, ListReportsRequest, ListSessionsRequest, NOTE_SUMMARIES, NoteSummariesRequest, Paths, PushedEvent,
-    REINDEX, REPORT_ANNOTATIONS, ReindexRequest, ReportAnnotationsRequest, SESSION_NOTES, SET_ACTION_RESPONSE, SessionNotesRequest, SetActionResponseRequest,
+    REINDEX, REMOVE_ROOT, REPORT_ANNOTATIONS, ReindexRequest, RemoveRootRequest, RootInfo, ReportAnnotationsRequest, SESSION_NOTES, SET_ACTION_RESPONSE, SessionNotesRequest, SetActionResponseRequest,
 };
 use session_player_core::{annotations, generate, index, reports, sync};
 use session_player_server::pairing::{DeviceInfo, DevicesRequest, PairRequest, PairResponse, UnpairRequest};
@@ -196,6 +196,14 @@ enum Command {
         #[arg(long)]
         full: bool,
     },
+    /// List and change the folders this machine reads sessions from
+    ///
+    /// With no ACTION, lists them. Only the machine that holds the folders can
+    /// change them, so add, update and remove don't take --server.
+    Folders {
+        #[command(subcommand)]
+        action: Option<FolderAction>,
+    },
     /// Put sp at ~/.local/bin/sp, where your shell and `sp pull` on another machine look for it
     ///
     /// The sp inside the Mac app is linked, so updating the app updates it. Anywhere else it is copied.
@@ -265,6 +273,25 @@ enum Command {
     },
 }
 
+#[derive(Subcommand)]
+enum FolderAction {
+    /// List the folders, with how many sessions each holds
+    List,
+    /// Add a folder and read the sessions in it
+    Add { folder: PathBuf },
+    /// Replace one folder with another
+    Update {
+        /// The folder to replace, as `sp folders` lists it
+        folder: PathBuf,
+        new_folder: PathBuf,
+    },
+    /// Stop reading a folder and drop its sessions from the list; its files are left alone
+    Remove {
+        /// The folder, as `sp folders` lists it
+        folder: PathBuf,
+    },
+}
+
 #[derive(Args)]
 struct ProjectArg {
     /// The project's folder. Defaults to the repository the current folder is in.
@@ -331,10 +358,11 @@ fn paths(data_dir: Option<&Path>) -> anyhow::Result<Paths> {
 /// Registers the agents' session folders. They are added once, the first time
 /// the database is used, so that a folder removed in the app's settings stays
 /// removed. If sp first ran before any agent had, nothing was added then; with
-/// no folders registered at all, the ones that exist now are.
+/// no folders registered at all, and none ever removed, the ones that exist now
+/// are.
 fn register_session_folders(conn: &Connection) -> anyhow::Result<()> {
     index::seed_roots(conn)?;
-    if index::roots(conn)?.is_empty() {
+    if index::roots(conn)?.is_empty() && !index::any_root_removed(conn)? {
         for root in index::default_roots() {
             index::add_root(conn, &root.to_string_lossy())?;
         }
@@ -878,6 +906,93 @@ fn cmd_index(backend: &Backend, full: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `folder` made absolute against the current folder, without a trailing slash. Symlinks are
+/// kept, so the list shows the path as it was given.
+fn absolute_folder(folder: &Path) -> anyhow::Result<String> {
+    let absolute = std::path::absolute(folder).with_context(|| format!("Couldn't read the path {}", folder.display()))?;
+    Ok(absolute.components().collect::<PathBuf>().to_string_lossy().into_owned())
+}
+
+/// The listed folder `folder` names. The path as typed is tried first, because the app stores
+/// what was typed there.
+fn listed_folder(roots: &[RootInfo], folder: &Path) -> anyhow::Result<String> {
+    let typed = folder.to_string_lossy();
+    let absolute = absolute_folder(folder)?;
+    roots
+        .iter()
+        .find(|r| r.path == typed)
+        .or_else(|| roots.iter().find(|r| r.path == absolute))
+        .map(|r| r.path.clone())
+        .with_context(|| format!("{absolute} isn't one of the session folders. `sp folders` lists them."))
+}
+
+/// Adds the folder and waits for it to be read, which in this process would otherwise be cut off
+/// when sp exits.
+fn add_folder(backend: &Backend, folder: &str) -> anyhow::Result<()> {
+    backend.call(&ADD_ROOT, &AddRootRequest { path: folder.to_string() })?;
+    // Joins the pass `add_root` started, if it is still running.
+    let job = backend.run(RunParams { start: &|b| b.call(&REINDEX, &ReindexRequest { full: false }), on_event: &mut |_| {}, cancel: &AtomicBool::new(false) })?;
+    job_outcome(&job)?;
+    let sessions = backend.call(&GET_ROOTS, &GetRootsRequest {})?.into_iter().find(|r| r.path == folder).map_or(0, |r| r.sessions);
+    println!("Added {folder} ({sessions} sessions).");
+    Ok(())
+}
+
+fn existing_folder(folder: &Path) -> anyhow::Result<String> {
+    if !folder.is_dir() {
+        bail!("No such folder: {}", folder.display());
+    }
+    absolute_folder(folder)
+}
+
+fn remove_folder(backend: &Backend, folder: String) -> anyhow::Result<()> {
+    let () = backend.call(&REMOVE_ROOT, &RemoveRootRequest { path: folder.clone() })?;
+    println!("Removed {folder}.");
+    Ok(())
+}
+
+fn cmd_folders(backend: &Backend, remote: Option<&str>, action: Option<&FolderAction>) -> anyhow::Result<()> {
+    let roots = backend.call(&GET_ROOTS, &GetRootsRequest {})?;
+    let action = action.unwrap_or(&FolderAction::List);
+    if let Some(name) = remote
+        && !matches!(action, FolderAction::List)
+    {
+        bail!("Only {name} can change which of its folders are read. Run this there, without --server.");
+    }
+    match action {
+        FolderAction::List => {
+            if roots.is_empty() {
+                println!("No session folders. Add one with: sp folders add <folder>");
+            }
+            for root in roots {
+                let state = if root.exists { format!("{} sessions", root.sessions) } else { "folder not found".to_string() };
+                println!("{}  ({state})", root.path);
+            }
+            Ok(())
+        }
+        FolderAction::Add { folder } => {
+            let folder = existing_folder(folder)?;
+            if roots.iter().any(|r| r.path == folder) {
+                println!("{folder} is already a session folder.");
+                return Ok(());
+            }
+            add_folder(backend, &folder)
+        }
+        FolderAction::Update { folder, new_folder } => {
+            let old = listed_folder(&roots, folder)?;
+            let new = existing_folder(new_folder)?;
+            if old == new {
+                println!("{old} is unchanged.");
+                return Ok(());
+            }
+            // Removed first, so sessions under both, as when one holds the other, end up in the new one.
+            remove_folder(backend, old)?;
+            add_folder(backend, &new)
+        }
+        FolderAction::Remove { folder } => remove_folder(backend, listed_folder(&roots, folder)?),
+    }
+}
+
 /// Whether a program at `path` is inside a Mac app bundle. The app's updater
 /// replaces the whole bundle, so a link to the sp inside stays current where a copy would go stale.
 fn in_app_bundle(path: &Path) -> bool {
@@ -1267,6 +1382,10 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<()> {
         Command::Pull { host, scope, dry_run } => cmd_pull(cli, paths, host, scope, *dry_run),
         // The job is the index pass, so none runs first.
         Command::Index { full } => cmd_index(&open(false)?.0, *full),
+        Command::Folders { action } => {
+            let (b, remote) = open(false)?;
+            cmd_folders(&b, remote.as_deref(), action.as_ref())
+        }
         Command::Install => cmd_install(),
         Command::Serve { flags, exit_on_stdin_eof } => cmd_serve(paths, flags, *exit_on_stdin_eof),
         Command::Pair => cmd_pair(&open(false)?.0),

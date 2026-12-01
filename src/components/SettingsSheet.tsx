@@ -64,10 +64,9 @@ export function SettingsSheet({
   const [damaged, setDamaged] = useState<LibraryError[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [shellVersion, setAppVersion] = useState<string | null>(null);
-  const [typedPath, setTypedPath] = useState("");
   const { server, switchServer } = useServer();
-  // The folder dialog shows this computer's folders, which only its own server can read.
-  const pickFolders = isApp && server.kind === "local";
+  // The server refuses folder changes from other machines and from browsers, which are paired devices.
+  const canEditFolders = server.kind === "local";
 
   const refresh = () => {
     api.getRoots().then(setRoots).catch((e) => setErr(String(e)));
@@ -87,13 +86,9 @@ export function SettingsSheet({
 
   const add = async (path?: string) => {
     setErr(null);
-    const p = path ?? (pickFolders ? await chooseFolder({ title: "Choose a session directory" }) : typedPath.trim());
+    const p = path ?? (await chooseFolder({ title: "Choose a session directory" }));
     if (!p) return;
-    const added = await api.addRoot(p).then(
-      () => true,
-      (e) => (setErr(String(e)), false),
-    );
-    if (added && !path && !pickFolders) setTypedPath("");
+    await api.addRoot(p).catch((e) => setErr(String(e)));
     refresh();
   };
 
@@ -137,6 +132,11 @@ export function SettingsSheet({
           Folders are scanned recursively for <code>.jsonl</code> transcripts. The format (Claude Code, Codex or pi) is
           detected per file, and changes are picked up automatically while the app is open.
         </p>
+        {!canEditFolders && (
+          <p className="sheet-note">
+            These folders are on {server.name}. To change them, run <code>sp folders</code> there.
+          </p>
+        )}
         <ul className="roots">
           {roots.map((r) => (
             <li key={r.path} className={r.exists ? "" : "missing"}>
@@ -144,16 +144,18 @@ export function SettingsSheet({
                 <div className="root-path">{tildify(r.path)}</div>
                 <div className="root-meta">{r.exists ? `${r.sessions} sessions` : "Folder not found"}</div>
               </div>
-              <button className="ghost danger" onClick={() => remove(r.path)}>
-                Remove
-              </button>
+              {canEditFolders && (
+                <button className="ghost danger" onClick={() => remove(r.path)}>
+                  Remove
+                </button>
+              )}
             </li>
           ))}
           {roots.length === 0 && <li className="none">No folders yet.</li>}
         </ul>
-        {suggested.length > 0 && (
+        {canEditFolders && suggested.length > 0 && (
           <div className="suggest">
-            <div className="suggest-head">Found on {server.kind === "local" ? "this Mac" : server.name}</div>
+            <div className="suggest-head">Found on this Mac</div>
             {suggested.map((p) => (
               <button key={p} className="chip" onClick={() => add(p)}>
                 + {tildify(p)}
@@ -162,22 +164,12 @@ export function SettingsSheet({
           </div>
         )}
         {err && <div className="sheet-err">{err}</div>}
-        {!pickFolders && (
-          <label className="setting-field">
-            <span>Folder on {server.name}</span>
-            <input
-              value={typedPath}
-              onChange={(e) => setTypedPath(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && void add()}
-              placeholder="~/.claude/projects"
-              spellCheck={false}
-            />
-          </label>
-        )}
         <div className="sheet-foot">
-          <button className="primary" disabled={!pickFolders && !typedPath.trim()} onClick={() => add()}>
-            {pickFolders ? "Add folder…" : "Add folder"}
-          </button>
+          {canEditFolders && (
+            <button className="primary" onClick={() => add()}>
+              Add folder…
+            </button>
+          )}
           <button className="ghost" disabled={indexing} onClick={() => api.reindex(true)}>
             {indexing ? "Indexing…" : "Rebuild index"}
           </button>

@@ -168,7 +168,9 @@ type Job = {
 | `reindex` | `{ full?: bool }` | job id (string) |
 | `library_errors` | `{}` | `[{ path, error }]`: files that failed to index |
 
-- `add_root` takes a path typed on the server's machine. There is no file browser over HTTP.
+- `add_root` and `remove_root` are local-only: only the local token may call them, so a paired
+  device or a browser can read the folders but not change them. `add_root` takes a path on the
+  server's machine.
 - `reindex` coalesces: while a pass runs, more calls return the running job's id and leave at most
   one follow-up pass, a full one if any call asked for `full`.
 - The server watches the session folders and indexes new and changed files on its own within

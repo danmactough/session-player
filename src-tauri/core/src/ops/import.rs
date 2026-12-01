@@ -119,9 +119,9 @@ pub fn import_stream(ctx: &Arc<Ctx>, params: ImportStreamParams<'_>) -> Result<s
     let target = sync::ImportTarget { project: params.project, home: ctx.home.clone(), dry_run: params.dry_run };
     let summary = sync::import(&conn, &target, params.input).map_err(|e| OpError::BadRequest(format!("{e:#}")))?;
     if !params.dry_run {
-        // With no folders registered at all, the agents' folders that exist now are, so the
-        // sessions pulled into them are listed.
-        if index::roots(&conn).map_err(internal)?.is_empty() {
+        // With no folders registered at all, and none ever removed, the agents' folders that exist
+        // now are, so the sessions pulled into them are listed.
+        if index::roots(&conn).map_err(internal)?.is_empty() && !index::any_root_removed(&conn).map_err(internal)? {
             for root in roots::agent_folders(&ctx.home) {
                 index::add_root(&conn, &root).map_err(internal)?;
             }

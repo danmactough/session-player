@@ -150,6 +150,7 @@ mark {
   grid-template-columns: 52px 248px 372px 1fr;
   grid-template-rows: 48px minmax(0, 1fr);
   height: 100%;
+  background: var(--rail);
 }
 /* Reading a report in Insights: no list, so the report spans both right-hand columns. */
 .app.reading {
@@ -191,17 +192,17 @@ mark {
 .nav {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   gap: 6px;
-  padding: 12px 0 12px 12px;
+  padding: 12px 0;
   background: var(--rail);
 }
 .nav-button {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 9px;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
   color: var(--muted);
   outline: none;
   transition: background 0.12s, color 0.12s;
@@ -220,9 +221,9 @@ mark {
 /* Looks like a .nav-button; its menu opens to the right and upward, from the bottom of the strip. */
 .server-picker .menu-button {
   justify-content: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 9px;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
   color: var(--muted);
   outline: none;
   transition: background 0.12s, color 0.12s;
@@ -369,6 +370,11 @@ mark {
   background: var(--pi);
 }
 
+/* The column beside the view strip, whichever view it belongs to, is set off from the strip and top bar. */
+.nav + .rail {
+  border-top-left-radius: 12px;
+}
+.nav + .rail,
 .project-rail {
   background: var(--panel);
 }

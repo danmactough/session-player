@@ -77,6 +77,10 @@ pub fn local_connection(probe: &LocalProbe) -> Result<Connection, String> {
 pub fn run_service(sp: &Path, action: &str, data_override: Option<&Path>) -> Result<ServiceFacts, String> {
     let mut command = Command::new(sp);
     command.args(["service", action]);
+    // A server the app installs only ever serves this machine.
+    if action == "install" {
+        command.arg("--local-only");
+    }
     if let Some(dir) = data_override {
         command.arg("--data-dir").arg(dir);
     }
@@ -259,7 +263,7 @@ fn spawn_sidecar(params: &SidecarParams) -> Result<Child, String> {
         command.arg("--data-dir").arg(dir);
     }
     command
-        .args(["serve", "--exit-on-stdin-eof"])
+        .args(["serve", "--local-only", "--exit-on-stdin-eof"])
         // The app holds the write end until it exits. A crash or a force quit closes it too.
         .stdin(Stdio::piped())
         .stdout(log.try_clone().map_err(log_error)?)

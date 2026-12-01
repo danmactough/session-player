@@ -9,13 +9,16 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail};
 
 use serde::{Deserialize, Serialize};
+use session_player_core::index::INDEX_VERSION;
 
 /// The file's JSON content.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockContent {
     pub pid: u32,
     /// 0 until the loopback listener is bound.
     pub port: u16,
+    /// The server's `INDEX_VERSION`.
+    pub index_version: String,
 }
 
 /// Held for as long as the server runs; dropping it releases the lock.
@@ -48,10 +51,22 @@ pub fn acquire(data: &Path) -> anyhow::Result<ServerLock> {
 
 impl ServerLock {
     pub fn record_port(&mut self, port: u16) -> anyhow::Result<()> {
-        let content = serde_json::to_vec(&LockContent { pid: std::process::id(), port })?;
+        let content = serde_json::to_vec(&LockContent { pid: std::process::id(), port, index_version: INDEX_VERSION.to_string() })?;
         self.file.set_len(0)?;
         self.file.rewind()?;
         self.file.write_all(&content)?;
         Ok(())
     }
+}
+
+/// The process id of the server holding the lock on `data`, if one does.
+pub fn holder(data: &Path) -> Option<u32> {
+    let mut file = File::open(data.join("server.lock")).ok()?;
+    // Nobody holds it when a shared lock is granted; it is released when `file` drops.
+    if !matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)) {
+        return None;
+    }
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut file, &mut text).ok()?;
+    serde_json::from_str::<LockContent>(&text).ok().map(|content| content.pid)
 }

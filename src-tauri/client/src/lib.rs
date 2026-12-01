@@ -32,7 +32,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::runtime::Runtime;
 
 pub use pairing::{ConnectParams, PairedServer, PairingString, connect};
-pub use probe::{LocalProbe, probe_local};
+pub use probe::{LocalProbe, probe_local, server_with_other_index_version};
 pub use pull::{PULL, PullChange, PullCounts, PullFile, PullRequest, PullResponse};
 pub use store::ServersStore;
 

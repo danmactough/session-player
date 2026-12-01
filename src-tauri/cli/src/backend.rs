@@ -9,7 +9,6 @@ use anyhow::{Context, anyhow, bail};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use session_player_client::{Client, PULL, ServersStore, check_compat};
-use session_player_core::index;
 use session_player_core::ops::{
     self, ApiError, CANCEL_JOB, CancelJobRequest, Ctx, EventsSince, HELLO, HelloRequest, Input, JOB, Job, JobId, JobKind, JobRequest, JobState, Op, OpError,
     Output, Paths, PushedEvent, ServerEvent,
@@ -63,10 +62,15 @@ impl std::fmt::Display for Detached {
 
 impl std::error::Error for Detached {}
 
-/// A Ctx on this machine's data folder with every extension: the server's (pairing, service) and
-/// the client's (pull). Registers the session folders but doesn't index.
+/// `new_ctx`, once the session folders are registered. Doesn't index.
 pub fn open_ctx(paths: &Paths) -> anyhow::Result<Arc<Ctx>> {
-    crate::register_session_folders(&index::open(&paths.db)?)?;
+    crate::register_session_folders(&crate::open_database(paths)?)?;
+    new_ctx(paths)
+}
+
+/// A Ctx on this machine's data folder with every extension: the server's (pairing, service) and
+/// the client's (pull). Leaves the database unopened.
+pub fn new_ctx(paths: &Paths) -> anyhow::Result<Arc<Ctx>> {
     let mut extensions = SERVER_EXTENSIONS.to_vec();
     extensions.push(PULL);
     Ctx::open(ops::OpenParams {

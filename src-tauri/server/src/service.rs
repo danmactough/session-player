@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
@@ -201,6 +202,8 @@ pub struct ServiceParams<'a> {
     pub uid: u32,
     pub unit: UnitParams<'a>,
     pub manager: &'a mut dyn ServiceManager,
+    /// The process id of the server running on the service's data folder, if any.
+    pub running_server: &'a dyn Fn() -> Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -224,11 +227,20 @@ fn must(manager: &mut dyn ServiceManager, program: &str, args: &[&str]) -> anyho
     Ok(())
 }
 
+/// Fails when a server still runs with the service stopped, so it isn't the service's. The service
+/// couldn't start beside it and would be restarted over and over.
+fn refuse_other_server(running_server: &dyn Fn() -> Option<u32>) -> anyhow::Result<()> {
+    if let Some(pid) = running_server() {
+        bail!("A server that this service didn't start is running (process {pid}), so the service can't start. The service's settings are saved. Stop that server (kill {pid}), then run `sp service start`.");
+    }
+    Ok(())
+}
+
 /// launchd: install writes the plist, then `bootstrap gui/{uid}` and `kickstart`. systemd: install
-/// writes the unit, then `daemon-reload` and `enable --now`. Status reads the unit file and asks
-/// the manager whether the server runs.
+/// writes the unit, then `daemon-reload`, `enable` and `restart`. Either replaces a service that is
+/// already running. Status reads the unit file and asks the manager whether the server runs.
 pub fn run_service(params: ServiceParams) -> anyhow::Result<ServiceReport> {
-    let ServiceParams { action, platform, home, uid, unit, manager } = params;
+    let ServiceParams { action, platform, home, uid, unit, manager, running_server } = params;
     let file = unit_file(platform, home, unit.label);
     let file_text = file.to_string_lossy().into_owned();
     let domain = format!("gui/{uid}");
@@ -253,12 +265,17 @@ pub fn run_service(params: ServiceParams) -> anyhow::Result<ServiceReport> {
             match platform {
                 Platform::Systemd => {
                     must(manager, "systemctl", &["--user", "daemon-reload"])?;
-                    must(manager, "systemctl", &["--user", "enable", "--now", &unit_name])?;
+                    // Stopping a unit that was never loaded fails, which leaves it stopped.
+                    run(manager, "systemctl", &["--user", "stop", &unit_name])?;
+                    refuse_other_server(running_server)?;
+                    must(manager, "systemctl", &["--user", "enable", &unit_name])?;
+                    must(manager, "systemctl", &["--user", "restart", &unit_name])?;
                 }
                 Platform::Launchd => {
                     // A reinstall (after an update) replaces an agent that is already loaded; when
                     // none is, bootout fails and that is fine.
                     run(manager, "launchctl", &["bootout", &target])?;
+                    refuse_other_server(running_server)?;
                     must(manager, "launchctl", &["bootstrap", &domain, &file_text])?;
                     must(manager, "launchctl", &["kickstart", "-k", &target])?;
                 }
@@ -278,10 +295,18 @@ pub fn run_service(params: ServiceParams) -> anyhow::Result<ServiceReport> {
             Ok(report(false, false))
         }
         (ServiceAction::Start, Platform::Systemd) => {
+            if running_server().is_some() && !run(manager, "systemctl", &["--user", "is-active", &unit_name])?.success {
+                run(manager, "systemctl", &["--user", "stop", &unit_name])?;
+                refuse_other_server(running_server)?;
+            }
             must(manager, "systemctl", &["--user", "start", &unit_name])?;
             Ok(report(true, true))
         }
         (ServiceAction::Start, Platform::Launchd) => {
+            if running_server().is_some() && !run(manager, "launchctl", &["print", &target])?.stdout.contains("state = running") {
+                run(manager, "launchctl", &["bootout", &target])?;
+                refuse_other_server(running_server)?;
+            }
             // Bootstrap fails when the agent is already loaded, and kickstart then starts it.
             run(manager, "launchctl", &["bootstrap", &domain, &file_text])?;
             must(manager, "launchctl", &["kickstart", &target])?;
@@ -346,9 +371,24 @@ fn service(ctx: &Arc<Ctx>, _device: &DeviceId, input: Input) -> Result<Output, O
         uid,
         unit: UnitParams { sp: &sp, logs: &ctx.paths().logs, path: &path, label: req.label.as_deref(), args: &args },
         manager: &mut SystemManager,
+        running_server: &|| lingering_server(&ctx.paths().data),
     })
     .map_err(internal)?;
     serde_json::to_value(report).map(Output::Json).map_err(|e| OpError::Internal(e.to_string()))
+}
+
+/// How long a server just told to stop gets to release its lock.
+const STOP_WAIT: Duration = Duration::from_secs(5);
+
+fn lingering_server(data: &Path) -> Option<u32> {
+    let deadline = Instant::now() + STOP_WAIT;
+    loop {
+        let pid = crate::lockfile::holder(data)?;
+        if Instant::now() >= deadline {
+            return Some(pid);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn current_uid() -> anyhow::Result<u32> {

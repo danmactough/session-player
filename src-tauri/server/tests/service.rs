@@ -98,6 +98,7 @@ fn installing_on_systemd_writes_the_user_unit_and_enables_it() {
         uid: 1000,
         unit: unit(&sp, &logs, &["serve"]),
         manager: &mut manager,
+        running_server: &|| None,
     })
     .expect("install");
 
@@ -111,7 +112,9 @@ fn installing_on_systemd_writes_the_user_unit_and_enables_it() {
         manager.commands,
         vec![
             ("systemctl".to_string(), args(&["--user", "daemon-reload"])),
-            ("systemctl".to_string(), args(&["--user", "enable", "--now", SYSTEMD_UNIT])),
+            ("systemctl".to_string(), args(&["--user", "stop", SYSTEMD_UNIT])),
+            ("systemctl".to_string(), args(&["--user", "enable", SYSTEMD_UNIT])),
+            ("systemctl".to_string(), args(&["--user", "restart", SYSTEMD_UNIT])),
         ]
     );
 }

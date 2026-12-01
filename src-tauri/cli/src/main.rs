@@ -17,7 +17,7 @@ use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use rusqlite::Connection;
 use session_player_client::{
-    Client, ConnectParams, LocalProbe, PullChange, PullCounts, PullRequest, PullResponse, ServersStore, check_compat, connect, probe_local,
+    Client, ConnectParams, LocalProbe, PairingString, PullChange, PullCounts, PullRequest, PullResponse, ServersStore, check_compat, connect, probe_local, server_with_other_index_version,
 };
 use session_player_core::model::SessionRow;
 use session_player_core::ops::{
@@ -62,9 +62,12 @@ struct ServeFlags {
     /// The listener for paired devices; it must differ from --port
     #[arg(long, value_name = "PORT")]
     external_port: Option<u16>,
-    /// Listen for paired devices on this address; without it the server never listens off loopback
+    /// Listen for paired devices on this address
     #[arg(long, value_name = "ADDR")]
     bind: Option<std::net::IpAddr>,
+    /// Serve only this machine, never listening off loopback
+    #[arg(long, conflicts_with_all = ["bind", "advertise"])]
+    local_only: bool,
     /// The host name or address devices reach this machine at, which goes into pairing strings and
     /// the certificate. Required with a wildcard --bind such as 0.0.0.0.
     #[arg(long, value_name = "HOST")]
@@ -81,6 +84,14 @@ struct ServeFlags {
 }
 
 impl ServeFlags {
+    /// Neither is a default, so a server is only closed to other machines when asked to be.
+    fn require_reach(&self) -> anyhow::Result<()> {
+        if self.bind.is_none() && !self.local_only {
+            bail!("Choose who can reach the server: --bind <address> to accept paired devices, or --local-only to serve only this machine.");
+        }
+        Ok(())
+    }
+
     fn config(&self) -> ServerConfig {
         let default = ServerConfig::default();
         let tls = match (&self.tls_cert, &self.tls_key) {
@@ -370,17 +381,43 @@ fn register_session_folders(conn: &Connection) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The database, unless a running server has another index version: opening it here would clear
+/// what that server indexed, and the server would then clear what this sp indexed.
+fn open_database(paths: &Paths) -> anyhow::Result<Connection> {
+    if let Some(pid) = server_with_other_index_version(&paths.data, index::INDEX_VERSION) {
+        bail!(
+            "The server running on this data folder (process {pid}) is a different version of Session Player, so using its database here would clear the index. Restart the server so it runs the same version as this sp: `sp service stop`, then `sp service start`. If you started it yourself, stop process {pid} and start it again."
+        );
+    }
+    index::open(&paths.db)
+}
+
+fn warn_unreadable(unreadable: &[String]) {
+    const SHOWN: usize = 10;
+    if unreadable.is_empty() {
+        return;
+    }
+    eprintln!("Couldn't read these files or folders. Sessions already indexed from them are kept.");
+    for path in unreadable.iter().take(SHOWN) {
+        eprintln!("  {path}");
+    }
+    if unreadable.len() > SHOWN {
+        eprintln!("  and {} more", unreadable.len() - SHOWN);
+    }
+}
+
 /// Opens the database and indexes sessions written since the last run.
 fn open_indexed(paths: &Paths) -> anyhow::Result<Connection> {
-    let mut conn = index::open(&paths.db)?;
+    let mut conn = open_database(paths)?;
     register_session_folders(&conn)?;
     let show = std::io::stderr().is_terminal();
-    index::run(&mut conn, false, Some(&paths.library), &move |done, total| {
+    let stats = index::run(&mut conn, false, Some(&paths.library), &move |done, total| {
         // A first run reads every session; later runs only what changed.
         if show && total >= 200 && (done % 50 == 0 || done == total) {
             eprint!("\rIndexing sessions {done}/{total}{}", if done == total { "\n" } else { "" });
         }
     })?;
+    warn_unreadable(&stats.unreadable);
     Ok(conn)
 }
 
@@ -868,7 +905,7 @@ fn home() -> anyhow::Result<PathBuf> {
 fn cmd_index(backend: &Backend, full: bool) -> anyhow::Result<()> {
     let roots = backend.call(&GET_ROOTS, &GetRootsRequest {})?;
     if roots.is_empty() {
-        bail!("There are no session folders to read: none of ~/.claude/projects, ~/.codex/sessions and ~/.pi/agent/sessions exists.");
+        bail!("No session folders are configured. Add one with: sp folders add <folder>");
     }
     let show = std::io::stderr().is_terminal();
     let mut stats = None;
@@ -896,6 +933,7 @@ fn cmd_index(backend: &Backend, full: bool) -> anyhow::Result<()> {
             if stats.failed > 0 {
                 println!("{} files couldn't be read.", stats.failed);
             }
+            warn_unreadable(&stats.unreadable);
         }
         None => println!("{listed} sessions listed."),
     }
@@ -931,8 +969,18 @@ fn listed_folder(roots: &[RootInfo], folder: &Path) -> anyhow::Result<String> {
 fn add_folder(backend: &Backend, folder: &str) -> anyhow::Result<()> {
     backend.call(&ADD_ROOT, &AddRootRequest { path: folder.to_string() })?;
     // Joins the pass `add_root` started, if it is still running.
-    let job = backend.run(RunParams { start: &|b| b.call(&REINDEX, &ReindexRequest { full: false }), on_event: &mut |_| {}, cancel: &AtomicBool::new(false) })?;
+    let mut unreadable = Vec::new();
+    let job = backend.run(RunParams {
+        start: &|b| b.call(&REINDEX, &ReindexRequest { full: false }),
+        on_event: &mut |e| {
+            if let PushedEvent::IndexDone(stats) = &e.event {
+                unreadable = stats.unreadable.clone();
+            }
+        },
+        cancel: &AtomicBool::new(false),
+    })?;
     job_outcome(&job)?;
+    warn_unreadable(&unreadable);
     let sessions = backend.call(&GET_ROOTS, &GetRootsRequest {})?.into_iter().find(|r| r.path == folder).map_or(0, |r| r.sessions);
     println!("Added {folder} ({sessions} sessions).");
     Ok(())
@@ -1046,7 +1094,7 @@ fn cmd_export_project(paths: &Paths, repo: &str, since: Option<i64>) -> anyhow::
 /// Stores an export for the checkout at `project`, then indexes the sessions it brought.
 /// A dry run stores nothing and reports what would have been.
 fn import_project(paths: &Paths, project: &str, input: &mut dyn Read, dry_run: bool) -> anyhow::Result<sync::PullSummary> {
-    let conn = index::open(&paths.db)?;
+    let conn = open_database(paths)?;
     register_session_folders(&conn)?;
     let summary = sync::import(&conn, &sync::ImportTarget { project: PathBuf::from(project), home: home()?, dry_run }, input)?;
     drop(conn);
@@ -1254,9 +1302,14 @@ fn cancel_jobs(ctx: &Arc<Ctx>) {
 }
 
 fn cmd_serve(paths: &Paths, flags: &ServeFlags, exit_on_stdin_eof: bool) -> anyhow::Result<()> {
+    flags.require_reach()?;
     let config = flags.config();
     if config.port != 0 && config.port == config.external_port {
         bail!("--port and --external-port are both {}; they must differ.", config.port);
+    }
+    // Checked before the database is opened; `serve` takes the lock only afterwards.
+    if matches!(probe_local(&paths.data), LocalProbe::Live { .. }) {
+        bail!("Another server is already running on {}", paths.data.display());
     }
     let ctx = backend::open_ctx(paths)?;
     // Ctrl-C and SIGTERM (a service manager stopping the server) both shut it down cleanly.
@@ -1287,7 +1340,13 @@ fn cmd_serve(paths: &Paths, flags: &ServeFlags, exit_on_stdin_eof: bool) -> anyh
 fn cmd_pair(backend: &Backend) -> anyhow::Result<()> {
     let offer: PairResponse = backend.call_named("pair", &PairRequest {})?;
     println!("{}", offer.pairing);
-    eprintln!("On the other machine, run: sp connect <the string above> --name <a name for this machine>");
+    let pairing = PairingString::parse(&offer.pairing)?;
+    // Only a server with no listener off loopback puts this address in the string without a certificate.
+    if pairing.address == "127.0.0.1" && pairing.fingerprint.is_none() {
+        eprintln!("This string only works on this machine, such as to pair a browser. To pair another machine, restart the server with --bind.");
+    } else {
+        eprintln!("On the other machine, run: sp connect <the string above> --name <a name for this machine>");
+    }
     eprintln!("The string works once, within 5 minutes.");
     Ok(())
 }
@@ -1340,7 +1399,11 @@ fn cmd_service(cli: &Cli, paths: &Paths, action: ServiceArg, label: Option<&str>
         ServiceArg::Stop => ServiceAction::Stop,
         ServiceArg::Status => ServiceAction::Status,
     };
-    let backend = Backend::open(backend::OpenParams { route: Route::Local, paths, index: false })?;
+    if matches!(action, ServiceAction::Install) {
+        flags.require_reach()?;
+    }
+    // No database: stopping or replacing a server of another version has to work.
+    let backend = Backend::InProcess(backend::new_ctx(paths)?);
     let report: ServiceReport = backend.call_named("service", &ServiceRequest { action, label: label.map(str::to_string), data_dir: cli.data_dir.clone(), serve_args: flags.config().to_args() })?;
     println!("{}: {}", if report.installed { "Installed" } else { "Not installed" }, report.unit_file.display());
     println!("{}", if report.running { "Running" } else { "Not running" });
@@ -1383,7 +1446,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<()> {
         // The job is the index pass, so none runs first.
         Command::Index { full } => cmd_index(&open(false)?.0, *full),
         Command::Folders { action } => {
-            let (b, remote) = open(false)?;
+            let (b, remote) = open(true)?;
             cmd_folders(&b, remote.as_deref(), action.as_ref())
         }
         Command::Install => cmd_install(),

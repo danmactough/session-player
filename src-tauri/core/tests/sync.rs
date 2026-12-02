@@ -106,6 +106,25 @@ fn listed(m: &Machine) -> Vec<(String, String)> {
 }
 
 #[test]
+fn sessions_in_a_registered_folder_outside_the_home_folder_are_exported() {
+    let mut server = machine("outside-home", "server", "srv/widgets");
+    let mut laptop = machine("outside-home", "laptop", "code/widgets");
+    let elsewhere = server.home.parent().unwrap().join("other-user/.claude/projects");
+    let folder = elsewhere.join("-srv-widgets");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("s1.jsonl"), turn(&server, "s1", "2026-03-01", 0, "Fix the login test")).unwrap();
+    index::add_root(&server.conn, &elsewhere.to_string_lossy()).unwrap();
+    index::run(&mut server.conn, false, None, &|_, _| {}).unwrap();
+    let mut out = Vec::new();
+    sync::export(&server.conn, &server.home, &sync::ExportRequest { repo: sync::repo_name(&laptop.project).unwrap(), since: None }, &mut out).unwrap();
+
+    let summary = import(&mut laptop, &out).unwrap();
+
+    assert_eq!(summary.sessions, sync::Counts { added: 1, ..Default::default() });
+    assert!(claude_file(&laptop, "s1").is_file());
+}
+
+#[test]
 fn a_pulled_session_lists_under_the_local_checkout_whatever_path_the_other_machine_recorded() {
     let mut laptop = machine("lists", "laptop", "Users/dan/dev/widgets");
     let mut desktop = machine("lists", "desktop", "code/widgets");

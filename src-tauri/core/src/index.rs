@@ -330,6 +330,7 @@ pub fn run(
     // Codex keeps thread names in a separate file that changes without touching
     // the rollout, so re-apply them on every pass.
     apply_codex_titles(conn)?;
+    regroup_deleted_worktrees(conn)?;
 
     stats.elapsed_ms = started.elapsed().as_millis();
     Ok(stats)
@@ -591,6 +592,41 @@ fn linked_worktree_repo(worktree: &Path, dot_git: &Path) -> Option<PathBuf> {
     } else {
         Some(common.to_path_buf())
     }
+}
+
+/// A deleted worktree can no longer be traced to its repository through git,
+/// which also forgets the worktree once it is removed. Tools usually keep
+/// worktrees in a folder named for the repository
+/// (`<anywhere>/session-player/feature-x`), so the sessions move to the project
+/// that is still a git repository on disk and whose folder name matches the
+/// nearest ancestor name. A name shared by several repositories matches none.
+fn regroup_deleted_worktrees(conn: &Connection) -> anyhow::Result<()> {
+    let projects: Vec<String> = conn
+        .prepare("SELECT DISTINCT project FROM sessions")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let repos: Vec<&String> = projects
+        .iter()
+        .filter(|p| Path::new(p.as_str()).join(".git").exists())
+        .collect();
+    for project in &projects {
+        let path = Path::new(project);
+        if !path.is_absolute() || path.exists() {
+            continue;
+        }
+        let target = path.ancestors().filter_map(|a| a.file_name()).find_map(|name| {
+            let mut named = repos.iter().filter(|r| Path::new(r.as_str()).file_name() == Some(name));
+            match (named.next(), named.next()) {
+                (Some(only), None) => Some(Some(only)),
+                (Some(_), Some(_)) => Some(None),
+                _ => None,
+            }
+        });
+        if let Some(Some(target)) = target {
+            conn.execute("UPDATE sessions SET project=?1 WHERE project=?2", params![target, project])?;
+        }
+    }
+    Ok(())
 }
 
 type SidecarCache = std::sync::Mutex<HashMap<PathBuf, std::sync::Arc<HashMap<String, String>>>>;
@@ -932,6 +968,48 @@ mod tests {
         let t = temp_tree("plain");
         assert_eq!(project(&t.join("elsewhere/feat/src")), t.join("elsewhere/feat/src").to_str().unwrap());
         assert_eq!(project_of(Some("/no/such/repo/.claude/worktrees/feat")), "/no/such/repo");
+    }
+
+    fn session_in(conn: &Connection, id: &str, project: &str) {
+        conn.execute(
+            "INSERT INTO sessions(path, root, source, native_id, cwd, project, title, title_source, first_prompt,
+                started_at, updated_at, user_turns, assistant_msgs, tool_calls, input_tokens, output_tokens,
+                cache_read_tokens, models, git_branch, is_subagent, size, branches, error_count, exit_count)
+             VALUES(?1,'r','claude',?1,?2,?2,'t','x','',0,0,0,0,0,0,0,0,'[]',NULL,0,0,'[]',0,0)",
+            params![id, project],
+        )
+        .unwrap();
+    }
+
+    fn project_of_session(conn: &Connection, id: &str) -> String {
+        conn.query_row("SELECT project FROM sessions WHERE path=?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn deleted_worktree_moves_to_the_repository_named_by_its_path() {
+        let t = temp_tree("deleted");
+        std::fs::create_dir_all(t.join("code/app/.git")).unwrap();
+        let repo = t.join("code/app").to_str().unwrap().to_string();
+        let gone = t.join("tool/workspaces/app/feature").to_str().unwrap().to_string();
+        let conn = open(&t.join("index.sqlite")).unwrap();
+        session_in(&conn, "a", &repo);
+        session_in(&conn, "b", &gone);
+        regroup_deleted_worktrees(&conn).unwrap();
+        assert_eq!(project_of_session(&conn, "b"), repo);
+    }
+
+    #[test]
+    fn deleted_worktree_matching_two_repositories_stays_put() {
+        let t = temp_tree("ambiguous");
+        std::fs::create_dir_all(t.join("one/app/.git")).unwrap();
+        std::fs::create_dir_all(t.join("two/app/.git")).unwrap();
+        let gone = t.join("tool/app/feature").to_str().unwrap().to_string();
+        let conn = open(&t.join("index.sqlite")).unwrap();
+        session_in(&conn, "a", t.join("one/app").to_str().unwrap());
+        session_in(&conn, "b", t.join("two/app").to_str().unwrap());
+        session_in(&conn, "c", &gone);
+        regroup_deleted_worktrees(&conn).unwrap();
+        assert_eq!(project_of_session(&conn, "c"), gone);
     }
 
     /// Indexes the real agent directories on this machine into a throwaway

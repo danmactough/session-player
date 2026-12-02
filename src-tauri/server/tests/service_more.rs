@@ -70,7 +70,7 @@ fn installing_on_launchd_writes_an_escaped_launch_agent_and_bootstraps_then_kick
     let unit = || UnitParams { sp: &sp, logs: &logs, path: "/usr/bin", label: None, args: &["serve"] };
     let mut manager = FakeManager::default();
 
-    let report = run_service(ServiceParams { action: ServiceAction::Install, platform: Platform::Launchd, home: &home, uid: 501, unit: unit(), manager: &mut manager })
+    let report = run_service(ServiceParams { action: ServiceAction::Install, platform: Platform::Launchd, home: &home, uid: 501, unit: unit(), manager: &mut manager, running_server: &|| None })
         .expect("install");
 
     let file = home.join("Library/LaunchAgents").join(format!("{LAUNCHD_LABEL}.plist"));
@@ -101,7 +101,7 @@ fn a_labelled_launch_agent_has_its_own_plist_and_target() {
     let mut manager = FakeManager::default();
     let unit = UnitParams { sp: &sp, logs: &logs, path: "/usr/bin", label: Some("dev.sp.server"), args: &["serve", "--port", "47900"] };
 
-    let report = run_service(ServiceParams { action: ServiceAction::Install, platform: Platform::Launchd, home: &home, uid: 501, unit, manager: &mut manager }).expect("install");
+    let report = run_service(ServiceParams { action: ServiceAction::Install, platform: Platform::Launchd, home: &home, uid: 501, unit, manager: &mut manager, running_server: &|| None }).expect("install");
 
     let file = home.join("Library/LaunchAgents/dev.sp.server.plist");
     assert_eq!(report.unit_file, file);

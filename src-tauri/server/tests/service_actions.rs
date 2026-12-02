@@ -1,4 +1,4 @@
-// `sp service uninstall|start|stop|status` on both platforms, through a fake ServiceManager.
+// `sp service install|uninstall|start|stop|status` on both platforms, through a fake ServiceManager.
 // systemd: disable --now and remove the unit; start; stop; is-active. launchd: bootout and remove
 // the plist; bootstrap then kickstart; bootout (the plist stays, so it loads at the next login);
 // print. Status reads "installed" from the unit file and "running" from the manager.
@@ -80,6 +80,7 @@ impl Home {
             uid: UID,
             unit: UnitParams { sp: &self.sp, logs: &self.logs, path: "/usr/bin", label: None, args: &["serve"] },
             manager,
+            running_server: &|| None,
         })
     }
 
@@ -189,5 +190,32 @@ fn status_reports_installed_from_the_unit_file_and_running_from_the_manager_on_b
             Platform::Launchd => strings(&["print", &format!("gui/{UID}/{LAUNCHD_LABEL}")]),
         };
         assert_eq!(manager.args(), vec![expected], "{platform:?}");
+    }
+}
+
+#[test]
+fn install_and_start_stop_the_service_and_fail_when_another_server_is_still_running() {
+    for platform in [Platform::Systemd, Platform::Launchd] {
+        for action in [ServiceAction::Install, ServiceAction::Start] {
+            let dir = TempDir::new("server-service-blocked");
+            let home = Home::new(&dir);
+            home.installed(platform);
+            let mut manager = FakeManager::new(stopped);
+
+            let result = run_service(ServiceParams {
+                action,
+                platform,
+                home: &home.home,
+                uid: UID,
+                unit: UnitParams { sp: &home.sp, logs: &home.logs, path: "/usr/bin", label: None, args: &["serve"] },
+                manager: &mut manager,
+                running_server: &|| Some(4242),
+            });
+
+            let message = format!("{:#}", result.expect_err("another server blocks the service"));
+            assert!(message.contains("kill 4242"), "{platform:?} {action:?}: {message}");
+            let started = manager.args().iter().flatten().any(|a| ["restart", "start", "bootstrap", "kickstart"].contains(&a.as_str()));
+            assert!(!started, "{platform:?} {action:?}: {:?}", manager.commands);
+        }
     }
 }

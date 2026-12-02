@@ -165,7 +165,7 @@ fn install_runs_sp_service_install() {
     // Nothing serves in this test, so it times out after sp ran.
     let _ = local::install(StartParams { data: &data, sp: &sp, data_override: None, wait: Duration::from_millis(100) });
 
-    assert_eq!(sp_log(&root), vec!["service install"]);
+    assert_eq!(sp_log(&root), vec!["service install --local-only"]);
 }
 
 #[test]
@@ -184,7 +184,7 @@ fn after_an_update_the_service_is_reinstalled_only_when_installed_and_naming_ano
     std::fs::write(&unit, "ExecStart=\"/Applications/Old Session Player.app/Contents/MacOS/sp\" serve\n").unwrap();
     assert!(local::refresh_after_update(&sp, None).unwrap(), "names another sp");
 
-    assert_eq!(sp_log(&root), vec!["service status", "service status", "service status", "service install"]);
+    assert_eq!(sp_log(&root), vec!["service status", "service status", "service status", "service install --local-only"]);
 }
 
 fn sidecar_params<'a>(data: &'a Path, sp: &'a Path, log: &'a Path) -> SidecarParams<'a> {
@@ -226,7 +226,7 @@ fn ensure_starts_a_sidecar_when_no_server_runs_and_shutdown_ends_it() {
 
     let handle = serving.join().unwrap();
     assert_eq!(state, LocalServerState::Running { port: handle.addrs().loopback.port(), sidecar: true });
-    assert_eq!(sp_log(&root), vec!["service status", "serve --exit-on-stdin-eof"]);
+    assert_eq!(sp_log(&root), vec!["service status", "serve --local-only --exit-on-stdin-eof"]);
     assert!(!root.join("serve.exited").exists());
     server.shutdown();
     assert!(root.join("serve.exited").exists(), "shutdown closes the sidecar's standard input and waits for it");

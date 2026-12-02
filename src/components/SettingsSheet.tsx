@@ -163,6 +163,17 @@ export function SettingsSheet({
             ))}
           </div>
         )}
+        {!!stats?.unreadable?.length && (
+          <div className="sheet-err">
+            Couldn't read these files or folders. Sessions already indexed from them are kept.
+            {stats.unreadable.slice(0, 10).map((p) => (
+              <div key={p} className="root-path">
+                {tildify(p)}
+              </div>
+            ))}
+            {stats.unreadable.length > 10 && <div>and {stats.unreadable.length - 10} more</div>}
+          </div>
+        )}
         {err && <div className="sheet-err">{err}</div>}
         <div className="sheet-foot">
           {canEditFolders && (

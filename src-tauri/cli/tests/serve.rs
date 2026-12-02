@@ -158,3 +158,50 @@ fn sp_serve_with_allow_insecure_http_serves_plain_http_off_loopback_and_warns() 
     let warned = server.stderr();
     assert!(warned.contains("plain HTTP") && warned.contains("unencrypted"), "{warned}");
 }
+
+#[test]
+fn sp_serve_and_service_install_need_either_bind_or_local_only() {
+    let dir = TempDir::new("cli-serve-reach");
+    let alpha = Machine::new(&dir, "alpha");
+    alpha.stub("systemctl", "inactive\n", 3);
+
+    for args in [&["serve"][..], &["service", "install"]] {
+        let output = alpha.sp(args);
+        assert_ne!(output.status.code(), Some(0));
+        assert!(stderr(&output).contains("--local-only") && stderr(&output).contains("--bind"), "{}", stderr(&output));
+    }
+    let output = alpha.sp(&["serve", "--local-only", "--bind", "127.0.0.1"]);
+    assert!(stderr(&output).contains("cannot be used with"), "{}", stderr(&output));
+    assert!(alpha.stub_calls("systemctl").is_empty());
+}
+
+#[test]
+fn a_server_with_another_index_version_stops_sp_from_opening_the_database() {
+    let dir = TempDir::new("cli-serve-version");
+    let alpha = Machine::new(&dir, "alpha");
+    let server = alpha.serve_local();
+    let lock = alpha.data.join("server.lock");
+    // A server from before the lock named its index version.
+    std::fs::write(&lock, format!(r#"{{"pid":{},"port":1}}"#, server.pid())).unwrap();
+
+    let output = alpha.sp(&["--local", "folders"]);
+
+    assert_ne!(output.status.code(), Some(0));
+    assert!(stderr(&output).contains("different version") && stderr(&output).contains("sp service stop"), "{}", stderr(&output));
+}
+
+#[test]
+fn sp_pair_says_when_the_string_only_works_on_this_machine() {
+    let dir = TempDir::new("cli-pair-local-only");
+    let alpha = Machine::new(&dir, "alpha");
+    let beta = Machine::new(&dir, "beta");
+    let local = alpha.serve_local();
+    let external = beta.serve_external();
+
+    let local_only = alpha.sp(&["pair"]);
+    let reachable = beta.sp(&["pair"]);
+
+    assert!(stderr(&local_only).contains("only works on this machine"), "{}", stderr(&local_only));
+    assert!(stderr(&reachable).contains("On the other machine"), "{}", stderr(&reachable));
+    drop((local, external));
+}

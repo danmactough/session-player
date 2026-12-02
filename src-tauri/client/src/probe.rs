@@ -34,6 +34,22 @@ pub fn probe_local(data: &Path) -> LocalProbe {
 #[derive(Deserialize)]
 struct LockContent {
     port: u16,
+    pid: u32,
+    /// Absent from servers older than this field.
+    index_version: Option<String>,
+}
+
+/// The process id of the server running on `data`, when its index version isn't `index_version`.
+/// Each version clears the index when it opens a database the other one wrote.
+pub fn server_with_other_index_version(data: &Path, index_version: &str) -> Option<u32> {
+    let mut file = File::open(data.join("server.lock")).ok()?;
+    if !matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)) {
+        return None;
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text).ok()?;
+    let content: LockContent = serde_json::from_str(&text).ok()?;
+    (content.index_version.as_deref() != Some(index_version)).then_some(content.pid)
 }
 
 enum Held {

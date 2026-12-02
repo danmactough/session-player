@@ -68,8 +68,9 @@ impl ServerConfig {
         if self.external_port != default.external_port {
             args.extend(["--external-port".to_string(), self.external_port.to_string()]);
         }
-        if let Some(bind) = self.external_bind {
-            args.extend(["--bind".to_string(), bind.to_string()]);
+        match self.external_bind {
+            Some(bind) => args.extend(["--bind".to_string(), bind.to_string()]),
+            None => args.push("--local-only".to_string()),
         }
         if let Some(advertise) = &self.advertise {
             args.extend(["--advertise".to_string(), advertise.clone()]);

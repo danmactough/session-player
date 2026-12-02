@@ -376,7 +376,7 @@ data: {"id":1763800000123,"at":1763800000456,"event":{"name":"index-progress","p
 |---|---|
 | `index-started` | none |
 | `index-progress` | `{ done, total }` |
-| `index-done` | `{ scanned, updated, removed, failed, elapsed_ms }` |
+| `index-done` | `{ scanned, updated, removed, failed, elapsed_ms, unreadable }`. `unreadable` lists the files and folders that couldn't be read; sessions already indexed from them are kept |
 | `index-error` | message (string) |
 | `generate-progress` | `{ key, done, total }` |
 | `generate-done` | `{ key, error, cancelled, rejected }` |
@@ -447,19 +447,22 @@ The external listener serves HTTPS in one of three modes, set by `sp serve` flag
 
 ## `sp serve` flags
 
-Every flag is optional. With none, the server listens on `127.0.0.1:47800` and nowhere else.
-`sp service install` takes the same flags and runs the service with them.
+`--bind` or `--local-only` is required, and they can't be combined. Every other flag is optional.
+The server always listens on `127.0.0.1:47800` unless `--port` says otherwise.
+`sp service install` takes the same flags and runs the service with them. It restarts a service
+that is already running, and fails when a server the service didn't start is running.
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `--port <port>` | 47800 | Loopback listener port. Moves `--external-port` to the next port unless that is given |
 | `--external-port <port>` | 47801 | External listener port; must differ from `--port` |
-| `--bind <addr>` | none | Address to listen on off loopback; without it the server never does |
+| `--bind <addr>` | none | Address to listen on off loopback, for paired devices |
+| `--local-only` | off | Never listen off loopback. Can't be combined with `--bind` or `--advertise` |
 | `--advertise <host>` | none | Host name or address other machines reach the server at. Goes into pairing strings and the certificate, and is the only `Host` the external listener answers. Without it the bind address is used; with a wildcard bind (`0.0.0.0` or `::`) it is required, and `sp serve` refuses to start without it. An IPv6 address appears in brackets (`[fd00::1]:47801`) in `Host`, origins and pairing strings |
 | `--tls-cert <file>`, `--tls-key <file>` | generated | See [TLS](#tls) |
 | `--allow-insecure-http` | off | See [TLS](#tls) |
 
-`sp serve --exit-on-stdin-eof` also stops when its standard input closes, cancelling running jobs.
+`sp serve --local-only --exit-on-stdin-eof` also stops when its standard input closes, cancelling running jobs.
 The Mac app runs its sidecar this way. `sp service install` doesn't take it.
 
 `--data-dir <folder>`, which every `sp` command takes, moves the data folder. `sp service`
@@ -473,7 +476,7 @@ The data folder is `~/Library/Application Support/com.danmactough.sessionplayer`
 
 | File | Contents |
 |---|---|
-| `server.lock` | `{ "pid", "port" }` of the running server. Locked while it runs, so one server per data folder |
+| `server.lock` | `{ "pid", "port", "index_version" }` of the running server. Locked while it runs, so one server per data folder. `sp` won't open the database while the running server has another index version |
 | `server.token` | The local token, mode 0600, new on every start |
 | `devices.json` | Paired devices: id, name, pairing time and the SHA-256 of each token. Mode 0600 |
 | `tls/` | The generated certificate and key |

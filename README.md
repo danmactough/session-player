@@ -154,14 +154,16 @@ To work on one repository from several machines, pull its sessions from the othe
 `sp` runs each command through the server on this machine when one is running, so the app and the terminal share one index and one set of jobs. With no server running, it works on the database directly.
 
 ```bash
-sp serve                              # run the server in this terminal until Ctrl-C
-sp service install                    # install it as a per-user service (launchd on a Mac, systemd on Linux) and start it
+sp serve --local-only                 # run the server in this terminal until Ctrl-C
+sp service install --local-only       # install it as a per-user service (launchd on a Mac, systemd on Linux) and start it
 sp service status                     # also: start, stop, uninstall
 sp --local analyze                    # run in this process, even with a server running
 sp cancel <job>                       # stop a job running on the server
 ```
 
-- The server listens on `127.0.0.1:47800`. Flags to `sp serve` change that, such as listening for other machines; see [docs/api.md](docs/api.md#sp-serve-flags). `sp service install` takes the same flags and keeps them in the service.
+- `sp serve` and `sp service install` need `--bind <address>`, to accept paired devices, or `--local-only`. A service installed without either no longer starts; run `sp service install` again with one of them.
+- The server listens on `127.0.0.1:47800`. See [docs/api.md](docs/api.md#sp-serve-flags) for all the flags. `sp service install` takes the same flags and keeps them in the service.
+- After upgrading `sp`, restart the server with `sp service stop`, then `sp service start`. When the running server's index version differs from `sp`'s, commands that would open the database stop and say so.
 - `--label <name>` on any `sp service` command manages a service under another name (the launchd label, or the systemd unit name), so a second server can run beside the first.
 - `sp service install` writes `~/Library/LaunchAgents/com.danmactough.sessionplayer.server.plist` on a Mac and `~/.config/systemd/user/session-player.service` on Linux. Its output goes to `server.log` in the logs folder. The service's `PATH` includes `~/.local/bin` and `~/.claude/local`, so it finds `claude`.
 - Jobs belong to the server. Pressing Ctrl-C during `sp analyze` or `sp report` over the server leaves the job running and prints its id; `sp cancel <id>` stops it.
@@ -226,7 +228,7 @@ npm run app
 To run beside a server that is already running on this machine, such as the service, give the dev build its own data folder and port. Nothing the service uses is touched:
 
 ```bash
-cargo run --manifest-path src-tauri/Cargo.toml -p session-player-cli -- --data-dir ~/.sp-dev serve --port 47900
+cargo run --manifest-path src-tauri/Cargo.toml -p session-player-cli -- --data-dir ~/.sp-dev serve --local-only --port 47900
 npm run app -- -- --data-dir ~/.sp-dev
 ```
 

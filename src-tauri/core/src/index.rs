@@ -11,7 +11,7 @@ use crate::model::{EventKind, Parsed, SessionRow, Source};
 use crate::parse;
 
 /// Bump when parsing changes so existing indexes are rebuilt on launch.
-const INDEX_VERSION: &str = "28";
+pub const INDEX_VERSION: &str = "29";
 const FTS_BODY_LIMIT: usize = 400_000;
 const SKIP_DIRS: &[&str] = &["memory", "tool-results", "subagent-artifacts", "node_modules", ".git"];
 
@@ -133,6 +133,14 @@ pub struct IndexStats {
     pub removed: usize,
     pub failed: usize,
     pub elapsed_ms: u128,
+    /// Files and folders under the roots that couldn't be read.
+    #[serde(default)]
+    pub unreadable: Vec<String>,
+}
+
+/// A path that is gone is not unreadable: its sessions are dropped.
+fn is_unreadable(error: Option<&std::io::Error>) -> bool {
+    error.is_some_and(|e| e.kind() != std::io::ErrorKind::NotFound)
 }
 
 struct FileInfo {
@@ -158,23 +166,45 @@ pub fn run(
     progress: &(dyn Fn(usize, usize) + Sync),
 ) -> anyhow::Result<IndexStats> {
     let started = std::time::Instant::now();
-    if full {
-        conn.execute_batch("DELETE FROM files; DELETE FROM sessions; DELETE FROM session_fts;")?;
-    }
     let roots = roots(conn)?;
     let mut files: Vec<FileInfo> = Vec::new();
+    let mut unreadable: Vec<PathBuf> = Vec::new();
     for root in &roots {
         let walker = WalkDir::new(root).follow_links(true).into_iter().filter_entry(|e| {
             !(e.file_type().is_dir()
                 && e.file_name().to_str().is_some_and(|n| SKIP_DIRS.contains(&n)))
         });
-        for entry in walker.filter_map(Result::ok) {
+        for entry in walker {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(e) => {
+                    if is_unreadable(e.io_error()) {
+                        unreadable.extend(e.path().map(Path::to_path_buf));
+                    }
+                    continue;
+                }
+            };
             if !entry.file_type().is_file()
                 || !parse::is_session_path(entry.path())
             {
                 continue;
             }
-            let Ok(meta) = entry.metadata() else { continue };
+            let meta = match entry.metadata() {
+                Ok(meta) => meta,
+                Err(e) => {
+                    if is_unreadable(e.io_error()) {
+                        unreadable.push(entry.into_path());
+                    }
+                    continue;
+                }
+            };
+            // Checked even when unchanged: changing permissions leaves the size and mtime alone.
+            if let Err(e) = std::fs::File::open(entry.path()) {
+                if is_unreadable(Some(&e)) {
+                    unreadable.push(entry.into_path());
+                }
+                continue;
+            }
             let mtime = meta
                 .modified()
                 .ok()
@@ -214,7 +244,12 @@ pub fn run(
             .collect::<Result<_, _>>()?
     };
     let seen: HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
-    let removed: Vec<String> = known.keys().filter(|p| !seen.contains(p.as_str())).cloned().collect();
+    // What couldn't be read keeps its rows, so a later pass finds it as it was.
+    let removed: Vec<String> = known
+        .keys()
+        .filter(|p| !seen.contains(p.as_str()) && !unreadable.iter().any(|u| Path::new(p).starts_with(u)))
+        .cloned()
+        .collect();
     let scanned = files.len();
     // A pi subagent's title is in its parent's log, which can change after the
     // subagent's own log last did, so a changed parent re-reads its subagents.
@@ -228,7 +263,7 @@ pub fn run(
     let changed: Vec<FileInfo> = files
         .into_iter()
         .filter(|f| {
-            known.get(&f.path) != Some(&(f.mtime, f.size))
+            full || known.get(&f.path) != Some(&(f.mtime, f.size))
                 || changed_pi_session_dirs.iter().any(|d| Path::new(&f.path).starts_with(d))
         })
         .collect();
@@ -249,7 +284,10 @@ pub fn run(
         })
         .collect();
 
-    let mut stats = IndexStats { scanned, removed: removed.len(), ..Default::default() };
+    let mut unreadable: Vec<String> = unreadable.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    unreadable.sort();
+    unreadable.dedup();
+    let mut stats = IndexStats { scanned, removed: removed.len(), unreadable, ..Default::default() };
     let pulled = crate::sync::pulled_projects(conn)?;
     let tx = conn.transaction()?;
     for path in &removed {

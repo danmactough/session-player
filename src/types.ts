@@ -113,6 +113,8 @@ export interface IndexStats {
   removed: number;
   failed: number;
   elapsed_ms: number;
+  /** Files and folders that couldn't be read. Absent from older servers. */
+  unreadable?: string[];
 }
 
 export type SortKey = "recent" | "oldest" | "longest" | "tokens";

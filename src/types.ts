@@ -33,7 +33,12 @@ export interface SessionRow {
   exit_count: number;
   /** Imported from a shared bundle: replayable here, but there is no agent file to resume or open. */
   from_bundle: boolean;
-  /** How Claude Code was started: "cli" in a terminal, "sdk-cli" for `claude -p` or the Agent SDK. Null for other agents. */
+  /**
+   * How the agent was started. Claude Code: "cli" in a terminal, "sdk-cli" for `claude -p` or the Agent SDK.
+   * Codex: "cli", "vscode", "exec" for `codex exec` or the Codex SDK, "mcp" when run as an MCP server, or
+   * "custom:<app>", "internal:<kind>" or "subagent…" for its object sources.
+   * Null for pi, which doesn't record it.
+   */
   entrypoint: string | null;
   /** Set on rows the UI makes for pi branches: the real session file. */
   branch_of?: string;

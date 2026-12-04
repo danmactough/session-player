@@ -163,8 +163,18 @@ const pickList = (from: Prefs): ListPrefs => ({
   analyzedFilter: from.analyzedFilter ?? [],
 });
 
-// Agent SDK runs and `claude -p`: entrypoints "sdk-cli", "sdk-ts" and "sdk-py".
-const isScripted = (s: SessionRow) => s.entrypoint?.startsWith("sdk-") ?? false;
+// Sessions the agent's own resume list leaves out. Claude Code: `claude -p` and the Agent SDK ("sdk-cli",
+// "sdk-ts", "sdk-py"). Codex lists only its terminal, editor and ChatGPT and Atlas apps' sessions
+// (INTERACTIVE_SESSION_SOURCES in openai/codex), so `codex exec`, the Codex SDK, MCP server mode, other apps and
+// Codex's internal runs are scripted. Subagents have their own filter.
+const CODEX_INTERACTIVE = ["cli", "vscode", "custom:atlas", "custom:chatgpt"];
+const isScripted = (s: SessionRow) => {
+  const e = s.entrypoint;
+  if (!e) return false;
+  if (s.source === "claude") return e.startsWith("sdk-");
+  if (s.source === "codex") return !CODEX_INTERACTIVE.includes(e) && !e.startsWith("subagent");
+  return false;
+};
 
 /** State that lasts only while the app runs, kept apart for each view. */
 function usePerView<T>(view: View, init: () => T): [T, (next: T | ((prev: T) => T)) => void] {
@@ -1154,18 +1164,8 @@ export default function App() {
                       value: p.errorsOnly ? ["only"] : [],
                       onChange: (v) => update({ errorsOnly: v.length > 0 }),
                     },
-                    {
-                      key: "include",
-                      label: "Include",
-                      options: [
-                        { key: "subagents", label: "Subagents", hint: hiddenKinds.subagents },
-                        { key: "scripted", label: "Scripted runs (claude -p, SDK)", hint: hiddenKinds.scripted },
-                      ],
-                      value: [...(p.showSub ? ["subagents"] : []), ...(p.showScripted ? ["scripted"] : [])],
-                      onChange: (v) => update({ showSub: v.includes("subagents"), showScripted: v.includes("scripted") }),
-                    },
                   ]}
-                  onClearAll={() => update({ sources: ALL_SOURCES, errorsOnly: false, showSub: false, showScripted: false })}
+                  onClearAll={() => update({ sources: ALL_SOURCES, errorsOnly: false })}
                 />
               </div>
               <div className="mid-list-tools">
@@ -1294,8 +1294,24 @@ export default function App() {
                               },
                             ]
                           : []),
+                        {
+                          key: "subagents",
+                          label: "Subagents",
+                          inline: true,
+                          options: [{ key: "on", label: "Subagents", hint: hiddenKinds.subagents }],
+                          value: p.showSub ? ["on"] : [],
+                          onChange: (v: string[]) => update({ showSub: v.length > 0 }),
+                        },
+                        {
+                          key: "scripted",
+                          label: "Non-interactive",
+                          inline: true,
+                          options: [{ key: "on", label: "Non-interactive", hint: hiddenKinds.scripted }],
+                          value: p.showScripted ? ["on"] : [],
+                          onChange: (v: string[]) => update({ showScripted: v.length > 0 }),
+                        },
                       ]}
-                      onClearAll={() => update({ analyzedFilter: [], outcomeFilter: [], kindFilter: [] })}
+                      onClearAll={() => update({ analyzedFilter: [], outcomeFilter: [], kindFilter: [], showSub: false, showScripted: false })}
                     />
                   </div>
                   <div className="mid-list-tools">

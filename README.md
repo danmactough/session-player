@@ -372,7 +372,7 @@ When none exist, the label comes from the first prompt that has at least three w
 
 #### Session list
 
-The Projects column's Filter menu has an Include group. Subagents and scripted runs are left out of the lists, counts and search until you tick them there. A scripted run is a Claude Code session started by `claude -p` or the Agent SDK, such as an app asking Claude to name a chat. `claude --resume` doesn't list those either.
+The session list's Filter menu has Subagents and Non-interactive checkboxes. Both are off, so those sessions are left out of the lists, counts and search until you tick them. A non-interactive session is one the agent's own resume list leaves out: a Claude Code session started by `claude -p` or the Agent SDK, such as an app asking Claude to name a chat, or a Codex session started by `codex exec`, the Codex SDK, Codex's MCP server or an app other than ChatGPT and Atlas. pi doesn't record how a session was started, so pi sessions are never counted as non-interactive.
 
 Changing what a list shows (project, project filter, agent and error filters, sort, search) starts it at the top. Changes that happen under you (expanding a session, new sessions arriving, hiding or dragging a project) keep the top-most visible row in place and reflow the rest around it.
 

@@ -164,6 +164,8 @@ pub struct Parsed {
     /// forked from, and how many prompts precede that point.
     pub fork_entry: Option<String>,
     pub fork_turn: Option<i64>,
+    /// How Claude Code was started: "cli" in a terminal, "sdk-cli" for `claude -p` or the Agent SDK.
+    pub entrypoint: Option<String>,
 }
 
 /// A pi branch that is not the active one.
@@ -205,6 +207,7 @@ impl Parsed {
             branches: Vec::new(),
             fork_entry: None,
             fork_turn: None,
+            entrypoint: None,
         }
     }
 
@@ -251,4 +254,6 @@ pub struct SessionRow {
     pub exit_count: i64,
     /// Imported from a bundle into the app's library; there is no agent file to resume or open.
     pub from_bundle: bool,
+    /// How Claude Code was started: "cli" in a terminal, "sdk-cli" for `claude -p` or the Agent SDK.
+    pub entrypoint: Option<String>,
 }

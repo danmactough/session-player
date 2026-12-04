@@ -11,7 +11,7 @@ use crate::model::{EventKind, Parsed, SessionRow, Source};
 use crate::parse;
 
 /// Bump when parsing changes so existing indexes are rebuilt on launch.
-pub const INDEX_VERSION: &str = "29";
+pub const INDEX_VERSION: &str = "30";
 const FTS_BODY_LIMIT: usize = 400_000;
 const SKIP_DIRS: &[&str] = &["memory", "tool-results", "subagent-artifacts", "node_modules", ".git"];
 
@@ -38,7 +38,7 @@ pub fn open(db_path: &Path) -> anyhow::Result<Connection> {
             parent_id TEXT, size INTEGER NOT NULL, imported_from TEXT,
             branches TEXT NOT NULL DEFAULT '[]', fork_entry TEXT, fork_turn INTEGER,
             error_count INTEGER NOT NULL DEFAULT 0, exit_count INTEGER NOT NULL DEFAULT 0,
-            from_bundle INTEGER NOT NULL DEFAULT 0);
+            from_bundle INTEGER NOT NULL DEFAULT 0, entrypoint TEXT);
          CREATE INDEX IF NOT EXISTS sessions_updated ON sessions(updated_at);
          CREATE VIRTUAL TABLE IF NOT EXISTS session_fts USING fts5(
             path UNINDEXED, title, body, tokenize='porter unicode61');",
@@ -324,8 +324,8 @@ pub fn run(
             "INSERT INTO sessions(path, root, source, native_id, cwd, project, title, title_source,
                 first_prompt, started_at, updated_at, user_turns, assistant_msgs, tool_calls,
                 input_tokens, output_tokens, cache_read_tokens, models, git_branch, is_subagent,
-                parent_id, size, imported_from, branches, fork_entry, fork_turn, error_count, exit_count, from_bundle)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29)",
+                parent_id, size, imported_from, branches, fork_entry, fork_turn, error_count, exit_count, from_bundle, entrypoint)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30)",
             params![
                 row.path,
                 r.file.root,
@@ -356,6 +356,7 @@ pub fn run(
                 row.error_count,
                 row.exit_count,
                 row.from_bundle,
+                row.entrypoint,
             ],
         )?;
         tx.execute(
@@ -554,6 +555,7 @@ fn build_row(file: &FileInfo, p: Parsed) -> Option<(SessionRow, String)> {
         error_count,
         exit_count,
         from_bundle: false,
+        entrypoint: p.entrypoint,
     };
     Some((row, body))
 }
@@ -813,7 +815,7 @@ pub fn list(conn: &Connection) -> anyhow::Result<Vec<SessionRow>> {
         "SELECT path, source, native_id, cwd, project, title, title_source, first_prompt,
                 started_at, updated_at, user_turns, assistant_msgs, tool_calls, input_tokens,
                 output_tokens, cache_read_tokens, models, git_branch, is_subagent, parent_id, size,
-                imported_from, branches, fork_entry, fork_turn, error_count, exit_count, from_bundle
+                imported_from, branches, fork_entry, fork_turn, error_count, exit_count, from_bundle, entrypoint
          FROM sessions ORDER BY updated_at DESC",
     )?;
     let mut rows: Vec<SessionRow> = stmt
@@ -848,6 +850,7 @@ pub fn list(conn: &Connection) -> anyhow::Result<Vec<SessionRow>> {
                 error_count: r.get(25)?,
                 exit_count: r.get(26)?,
                 from_bundle: r.get(27)?,
+                entrypoint: r.get(28)?,
             })
         })?
         .collect::<Result<_, _>>()?;

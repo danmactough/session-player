@@ -103,6 +103,8 @@ interface Prefs {
   sort: SortKey;
   sources: Source[];
   showSub: boolean;
+  /** Show sessions run by a script or app through `claude -p` or the Agent SDK, which `claude --resume` doesn't list. */
+  showScripted: boolean;
   errorsOnly: boolean;
   selected: string | null;
   projectSort: ProjectSort;
@@ -161,6 +163,9 @@ const pickList = (from: Prefs): ListPrefs => ({
   analyzedFilter: from.analyzedFilter ?? [],
 });
 
+// Agent SDK runs and `claude -p`: entrypoints "sdk-cli", "sdk-ts" and "sdk-py".
+const isScripted = (s: SessionRow) => s.entrypoint?.startsWith("sdk-") ?? false;
+
 /** State that lasts only while the app runs, kept apart for each view. */
 function usePerView<T>(view: View, init: () => T): [T, (next: T | ((prev: T) => T)) => void] {
   const [all, setAll] = useState<Record<View, T>>(() => ({ transcripts: init(), statistics: init(), insights: init() }));
@@ -176,6 +181,7 @@ const DEFAULT_PREFS: Prefs = {
   sort: "recent",
   sources: ALL_SOURCES,
   showSub: false,
+  showScripted: false,
   errorsOnly: false,
   selected: null,
   projectSort: "recent",
@@ -430,17 +436,22 @@ export default function App() {
     [p.outcomeFilter, p.kindFilter, p.analyzedFilter, notes],
   );
 
+  const isShown = useCallback(
+    (s: SessionRow) => (p.showSub || !s.is_subagent) && (p.showScripted || !isScripted(s)),
+    [p.showSub, p.showScripted],
+  );
+
   const base = useMemo(
     () =>
       (sessions ?? []).filter(
         (s) =>
           !hiddenSet.has(s.project) &&
           p.sources.includes(s.source) &&
-          (p.showSub || !s.is_subagent) &&
+          isShown(s) &&
           (!p.errorsOnly || s.error_count > 0) &&
           passesNoteFilter(s),
       ),
-    [sessions, hiddenSet, p.sources, p.showSub, p.errorsOnly, passesNoteFilter],
+    [sessions, hiddenSet, p.sources, isShown, p.errorsOnly, passesNoteFilter],
   );
 
   const projects = useMemo(() => {
@@ -823,17 +834,27 @@ export default function App() {
 
   const counts = useMemo(() => {
     const c: Record<Source, number> = { claude: 0, codex: 0, pi: 0 };
-    for (const s of sessions ?? []) if (p.showSub || !s.is_subagent) c[s.source]++;
+    for (const s of sessions ?? []) if (isShown(s)) c[s.source]++;
     return c;
-  }, [sessions, p.showSub]);
+  }, [sessions, isShown]);
+
+  const hiddenKinds = useMemo(() => {
+    const c = { subagents: 0, scripted: 0 };
+    for (const s of sessions ?? []) {
+      if (hiddenSet.has(s.project) || !p.sources.includes(s.source)) continue;
+      if (s.is_subagent) c.subagents++;
+      if (isScripted(s)) c.scripted++;
+    }
+    return c;
+  }, [sessions, hiddenSet, p.sources]);
 
   // Sessions the errors filter would keep, under every other filter.
   const errorSessions = useMemo(
     () =>
       (sessions ?? []).filter(
-        (s) => s.error_count > 0 && !hiddenSet.has(s.project) && p.sources.includes(s.source) && (p.showSub || !s.is_subagent),
+        (s) => s.error_count > 0 && !hiddenSet.has(s.project) && p.sources.includes(s.source) && isShown(s),
       ).length,
-    [sessions, hiddenSet, p.sources, p.showSub],
+    [sessions, hiddenSet, p.sources, isShown],
   );
 
   // Only kinds some session has are offered (and any still chosen, so they can be cleared).
@@ -852,13 +873,13 @@ export default function App() {
   const projectListKey = useMemo(
     () => ({}),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [filterText, p.sources, p.errorsOnly, p.showSub, p.countExits, p.projectSort, p.outcomeFilter, p.kindFilter, p.analyzedFilter],
+    [filterText, p.sources, p.errorsOnly, p.showSub, p.showScripted, p.countExits, p.projectSort, p.outcomeFilter, p.kindFilter, p.analyzedFilter],
   );
   // Search results are ranked, so new full-text hits re-rank them from the top too.
   const sessionListKey = useMemo(
     () => ({}),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [p.projects, filterText, p.sources, p.errorsOnly, p.showSub, p.countExits, p.sort, query, searchAll, hits, p.outcomeFilter, p.kindFilter, p.analyzedFilter],
+    [p.projects, filterText, p.sources, p.errorsOnly, p.showSub, p.showScripted, p.countExits, p.sort, query, searchAll, hits, p.outcomeFilter, p.kindFilter, p.analyzedFilter],
   );
 
   const empty = sessions !== null && sessions.length === 0;
@@ -1133,8 +1154,18 @@ export default function App() {
                       value: p.errorsOnly ? ["only"] : [],
                       onChange: (v) => update({ errorsOnly: v.length > 0 }),
                     },
+                    {
+                      key: "include",
+                      label: "Include",
+                      options: [
+                        { key: "subagents", label: "Subagents", hint: hiddenKinds.subagents },
+                        { key: "scripted", label: "Scripted runs (claude -p, SDK)", hint: hiddenKinds.scripted },
+                      ],
+                      value: [...(p.showSub ? ["subagents"] : []), ...(p.showScripted ? ["scripted"] : [])],
+                      onChange: (v) => update({ showSub: v.includes("subagents"), showScripted: v.includes("scripted") }),
+                    },
                   ]}
-                  onClearAll={() => update({ sources: ALL_SOURCES, errorsOnly: false })}
+                  onClearAll={() => update({ sources: ALL_SOURCES, errorsOnly: false, showSub: false, showScripted: false })}
                 />
               </div>
               <div className="mid-list-tools">
@@ -1519,8 +1550,6 @@ export default function App() {
           onAuthorName={(authorName) => update({ authorName })}
           showAnalyzeNotice={!p.hideAnalyzeNotice}
           onShowAnalyzeNotice={(show) => update({ hideAnalyzeNotice: !show })}
-          hideSubagents={!p.showSub}
-          onHideSubagents={(hide) => update({ showSub: !hide })}
           autoCheckUpdates={p.autoCheckUpdates}
           onAutoCheckUpdates={(autoCheckUpdates) => update({ autoCheckUpdates })}
           checkingForUpdates={updater.checking}

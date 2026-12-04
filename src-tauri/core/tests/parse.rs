@@ -592,3 +592,15 @@ fn a_forked_codex_session_keeps_its_own_id_after_its_parents_copied_metadata() {
     assert_eq!(row.parent_id.as_deref(), Some("parent"));
     assert_eq!(row.title, "Parfit: explorer");
 }
+
+#[test]
+fn a_claude_session_records_how_claude_code_was_started() {
+    let log = r#"{"type":"user","entrypoint":"sdk-cli","sessionId":"s1","cwd":"/work/repo","timestamp":"2026-12-01T22:50:00Z","message":{"role":"user","content":"Name this chat from the user's first request."}}
+{"type":"assistant","entrypoint":"sdk-cli","sessionId":"s1","timestamp":"2026-12-01T22:50:01Z","message":{"id":"m1","model":"claude-sonnet-5-5","role":"assistant","content":[{"type":"text","text":"Fix pull"}]}}
+"#;
+    let dir = TempDir::new("claude-entrypoint");
+    let path = dir.join("s1.jsonl");
+    std::fs::write(&path, log).unwrap();
+    let (row, _) = index_one(path.to_str().unwrap());
+    assert_eq!(row.entrypoint.as_deref(), Some("sdk-cli"));
+}

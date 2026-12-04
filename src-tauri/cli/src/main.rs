@@ -1518,6 +1518,7 @@ mod tests {
             error_count: 0,
             exit_count: 0,
             from_bundle: false,
+            entrypoint: None,
         }
     }
 

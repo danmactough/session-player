@@ -372,6 +372,8 @@ When none exist, the label comes from the first prompt that has at least three w
 
 #### Session list
 
+The Projects column's Filter menu has an Include group. Subagents and scripted runs are left out of the lists, counts and search until you tick them there. A scripted run is a Claude Code session started by `claude -p` or the Agent SDK, such as an app asking Claude to name a chat. `claude --resume` doesn't list those either.
+
 Changing what a list shows (project, project filter, agent and error filters, sort, search) starts it at the top. Changes that happen under you (expanding a session, new sessions arriving, hiding or dragging a project) keep the top-most visible row in place and reflow the rest around it.
 
 #### Transcripts

@@ -7,6 +7,8 @@ export interface FilterGroup {
   /** The options chosen; empty means the group doesn't filter. */
   value: string[];
   onChange: (value: string[]) => void;
+  /** Shown as one checkbox in the menu itself instead of a submenu; it toggles the group's only option. */
+  inline?: boolean;
 }
 
 interface Props {
@@ -15,7 +17,8 @@ interface Props {
 }
 
 /**
- * One "Filter" menu for a column's list: each group opens a submenu of options to tick, several at once. The
+ * One "Filter" menu for a column's list: each group opens a submenu of options to tick, several at once, or is a
+ * single checkbox in the menu itself (`inline`). The
  * menu stays open while options are ticked. With any filter on, the button
  * shows how many, and an × beside it clears them all.
  */
@@ -80,7 +83,10 @@ export function FilterMenu({ groups, onClearAll }: Props) {
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setActive((i) => (i - 1 + groups.length) % groups.length);
-    } else if (e.key === "ArrowRight" || e.key === "Enter" || e.key === " ") {
+    } else if (group?.inline && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      toggle(group, group.options[0].key);
+    } else if (!group?.inline && (e.key === "ArrowRight" || e.key === "Enter" || e.key === " ")) {
       e.preventDefault();
       setSubActive(0);
     }
@@ -107,52 +113,73 @@ export function FilterMenu({ groups, onClearAll }: Props) {
       )}
       {open && (
         <ul className="menu-list" role="menu" aria-label="Filter">
-          {groups.map((g, i) => (
-            <li
-              key={g.key}
-              role="menuitem"
-              aria-haspopup="menu"
-              aria-expanded={i === active && subActive !== null}
-              className={`has-sub ${i === active ? "active" : ""} ${g.value.length ? "chosen" : ""}`}
-              onPointerEnter={() => {
-                setActive(i);
-                setSubActive(0);
-              }}
-              onClick={() => {
-                setActive(i);
-                setSubActive(0);
-              }}
-            >
-              <span className="check">{g.value.length ? "✓" : ""}</span>
-              {g.label}
-              {g.value.length > 0 && <span className="menu-hint">{g.value.length}</span>}
-              <span className="menu-more">▸</span>
-              {i === active && subActive !== null && (
-                <ul className="menu-list menu-sub" role="menu" aria-label={g.label}>
-                  {g.options.map((o, j) => {
-                    const on = g.value.includes(o.key);
-                    return (
-                      <li
-                        key={o.key}
-                        role="menuitemcheckbox"
-                        aria-checked={on}
-                        className={`${j === subActive ? "active" : ""} ${on ? "chosen" : ""}`}
-                        onPointerEnter={() => setSubActive(j)}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggle(g, o.key);
-                        }}
-                      >
-                        <span className="check">{on ? "✓" : ""}</span>
-                        {o.label}
-                        {o.hint !== undefined && <span className="menu-hint">{o.hint}</span>}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </li>
-          ))}
+          {groups.map((g, i) =>
+            g.inline ? (
+              <li
+                key={g.key}
+                role="menuitemcheckbox"
+                aria-checked={g.value.length > 0}
+                className={`${i === active ? "active" : ""} ${g.value.length ? "chosen" : ""}`}
+                onPointerEnter={() => {
+                  setActive(i);
+                  setSubActive(null);
+                }}
+                onClick={() => {
+                  setActive(i);
+                  toggle(g, g.options[0].key);
+                }}
+              >
+                <span className="check">{g.value.length ? "✓" : ""}</span>
+                {g.label}
+                {g.options[0].hint !== undefined && <span className="menu-hint">{g.options[0].hint}</span>}
+              </li>
+            ) : (
+              <li
+                key={g.key}
+                role="menuitem"
+                aria-haspopup="menu"
+                aria-expanded={i === active && subActive !== null}
+                className={`has-sub ${i === active ? "active" : ""} ${g.value.length ? "chosen" : ""}`}
+                onPointerEnter={() => {
+                  setActive(i);
+                  setSubActive(0);
+                }}
+                onClick={() => {
+                  setActive(i);
+                  setSubActive(0);
+                }}
+              >
+                <span className="check">{g.value.length ? "✓" : ""}</span>
+                {g.label}
+                {g.value.length > 0 && <span className="menu-hint">{g.value.length}</span>}
+                <span className="menu-more">▸</span>
+                {i === active && subActive !== null && (
+                  <ul className="menu-list menu-sub" role="menu" aria-label={g.label}>
+                    {g.options.map((o, j) => {
+                      const on = g.value.includes(o.key);
+                      return (
+                        <li
+                          key={o.key}
+                          role="menuitemcheckbox"
+                          aria-checked={on}
+                          className={`${j === subActive ? "active" : ""} ${on ? "chosen" : ""}`}
+                          onPointerEnter={() => setSubActive(j)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggle(g, o.key);
+                          }}
+                        >
+                          <span className="check">{on ? "✓" : ""}</span>
+                          {o.label}
+                          {o.hint !== undefined && <span className="menu-hint">{o.hint}</span>}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </li>
+            ),
+          )}
         </ul>
       )}
     </div>

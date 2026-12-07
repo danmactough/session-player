@@ -80,7 +80,7 @@ fn export(from: &mut Machine, since: Option<i64>) -> Vec<u8> {
 fn export_repo(from: &mut Machine, repo: sync::RepoName, since: Option<i64>) -> Vec<u8> {
     reindex(from);
     let mut out = Vec::new();
-    sync::export(&from.conn, &from.home, &sync::ExportRequest { repo, since }, &mut out).unwrap();
+    sync::export(&from.conn, &sync::ExportRequest { repo, since }, &mut out).unwrap();
     out
 }
 
@@ -105,6 +105,51 @@ fn listed(m: &Machine) -> Vec<(String, String)> {
     rows
 }
 
+/// Exports with `root` as the only registered folder and imports on `to`.
+fn pull_from_only(from: &mut Machine, to: &mut Machine, root: &Path) -> sync::PullSummary {
+    index::add_root(&from.conn, &root.to_string_lossy()).unwrap();
+    index::run(&mut from.conn, false, None, &|_, _| {}).unwrap();
+    let mut out = Vec::new();
+    sync::export(&from.conn, &sync::ExportRequest { repo: sync::repo_name(&to.project).unwrap(), since: None }, &mut out).unwrap();
+    import(to, &out).unwrap()
+}
+
+#[test]
+fn claude_files_land_in_the_same_place_whichever_level_of_their_folders_is_registered() {
+    for (level, registered) in [("working-directory", None), ("parent", Some(".claude"))] {
+        let mut laptop = machine(level, "laptop", "dev/widgets");
+        let mut desktop = machine(level, "desktop", "code/widgets");
+        claude_session(&laptop, "s1", &["Fix the login test"]);
+        let folder = claude_folder(&laptop, &laptop.project);
+        std::fs::create_dir_all(folder.join("s1/tool-results")).unwrap();
+        std::fs::write(folder.join("s1/tool-results/toolu_1.txt"), "output").unwrap();
+        let root = registered.map_or(folder, |r| laptop.home.join(r));
+
+        let summary = pull_from_only(&mut laptop, &mut desktop, &root);
+
+        assert_eq!(summary.sessions, sync::Counts { added: 1, ..Default::default() }, "{level}");
+        assert!(claude_file(&desktop, "s1").is_file(), "{level}");
+        assert!(claude_folder(&desktop, &desktop.project).join("s1/tool-results/toolu_1.txt").is_file(), "{level}");
+    }
+}
+
+#[test]
+fn codex_files_keep_their_date_folders_whichever_level_is_registered() {
+    for (level, registered) in [("codex-parent", ".codex"), ("codex-year", ".codex/sessions/2026")] {
+        let mut laptop = machine(level, "laptop", "dev/widgets");
+        let mut desktop = machine(level, "desktop", "dev/widgets");
+        let codex = ".codex/sessions/2026/01/02/rollout-2026-01-02T10-00-00-019d-codex.jsonl";
+        let file = laptop.home.join(codex);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, fixture_in(&laptop, "codex.jsonl", "/work/other")).unwrap();
+        let root = laptop.home.join(registered);
+
+        pull_from_only(&mut laptop, &mut desktop, &root);
+
+        assert!(desktop.home.join(codex).is_file(), "{level}");
+    }
+}
+
 #[test]
 fn sessions_in_a_registered_folder_outside_the_home_folder_are_exported() {
     let mut server = machine("outside-home", "server", "srv/widgets");
@@ -116,7 +161,7 @@ fn sessions_in_a_registered_folder_outside_the_home_folder_are_exported() {
     index::add_root(&server.conn, &elsewhere.to_string_lossy()).unwrap();
     index::run(&mut server.conn, false, None, &|_, _| {}).unwrap();
     let mut out = Vec::new();
-    sync::export(&server.conn, &server.home, &sync::ExportRequest { repo: sync::repo_name(&laptop.project).unwrap(), since: None }, &mut out).unwrap();
+    sync::export(&server.conn, &sync::ExportRequest { repo: sync::repo_name(&laptop.project).unwrap(), since: None }, &mut out).unwrap();
 
     let summary = import(&mut laptop, &out).unwrap();
 

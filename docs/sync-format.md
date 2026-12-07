@@ -40,7 +40,7 @@ The next `size` bytes of the stream are the file, exactly as it is on disk. The 
 
 | Field | Meaning |
 |---|---|
-| `folder` | `claude_projects` (`~/.claude/projects`), `codex_sessions` (`~/.codex/sessions`), `codex_archived` (`~/.codex/archived_sessions`) or `pi_sessions` (`~/.pi/agent/sessions`) |
+| `folder` | The agent folder the file goes in on the receiving machine, wherever it was on the sender: `claude_projects` (`~/.claude/projects`), `codex_sessions` (`~/.codex/sessions`), `codex_archived` (`~/.codex/archived_sessions`) or `pi_sessions` (`~/.pi/agent/sessions`) |
 | `rel_path` | For Claude Code and pi, the path below the working directory's own folder, so `4f1c….jsonl` or `4f1c…/subagents/agent-a1.jsonl`. For Codex, the path below the agent folder, so `2026/01/02/rollout-….jsonl`. Never absolute and never containing `..`; the importer stops at one that is. |
 | `session` | The session the file holds. Absent for a file an agent keeps beside a session, such as a subagent's description or a large tool result. |
 
@@ -49,7 +49,7 @@ What is sent:
 - Every session the exporter lists under a checkout of the repository, started at or after `--since` when given. A session pulled from a third machine counts, so it can be pulled onward.
 - Each session's subagents, whatever their own dates.
 - For Claude Code and pi, every other file in the folder named after the session.
-- Not sent: sessions imported from `.spsession` bundles, and sessions stored outside the four agent folders.
+- Not sent: sessions imported from `.spsession` bundles.
 
 Where the importer puts a file: Claude Code and pi keep one folder per working directory, named after its path, so the file goes in the folder for the local checkout. A Codex file keeps its path. The session can then be resumed from the local checkout.
 

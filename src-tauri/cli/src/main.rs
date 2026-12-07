@@ -1086,7 +1086,7 @@ fn cmd_export_project(paths: &Paths, repo: &str, since: Option<i64>) -> anyhow::
     }
     let conn = open_indexed(paths)?;
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
-    sync::export(&conn, &home()?, &sync::ExportRequest { repo: sync::RepoName(repo.into()), since }, &mut out)?;
+    sync::export(&conn, &sync::ExportRequest { repo: sync::RepoName(repo.into()), since }, &mut out)?;
     out.flush()?;
     Ok(())
 }

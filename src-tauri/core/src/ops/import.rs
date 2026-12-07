@@ -97,14 +97,13 @@ pub(super) fn export_project(ctx: &Arc<Ctx>, _device: &DeviceId, input: Input) -
         return Err(OpError::NotFound(format!("No sessions of the repository {} are indexed here", req.repo)));
     }
     let (reader, writer) = std::io::pipe().map_err(|e| internal(e.into()))?;
-    let home = ctx.home.clone();
     let log = ctx.paths.logs.join(SERVER_LOG);
     let export = sync::ExportRequest { repo, since };
     std::thread::spawn(move || {
         // A reader that goes away makes the next write fail, which ends the export and closes
         // the connection.
         let mut out = std::io::BufWriter::new(writer);
-        let result = sync::export(&conn, &home, &export, &mut out).and_then(|()| Ok(out.flush()?));
+        let result = sync::export(&conn, &export, &mut out).and_then(|()| Ok(out.flush()?));
         if let Err(e) = result {
             runlog::append(&log, &format!("Export of {} stopped: {e:#}", export.repo.0));
         }

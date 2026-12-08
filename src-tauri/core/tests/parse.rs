@@ -592,3 +592,51 @@ fn a_forked_codex_session_keeps_its_own_id_after_its_parents_copied_metadata() {
     assert_eq!(row.parent_id.as_deref(), Some("parent"));
     assert_eq!(row.title, "Parfit: explorer");
 }
+
+#[test]
+fn a_claude_session_records_how_claude_code_was_started() {
+    let log = r#"{"type":"user","entrypoint":"sdk-cli","sessionId":"s1","cwd":"/work/repo","timestamp":"2026-12-01T22:50:00Z","message":{"role":"user","content":"Name this chat from the user's first request."}}
+{"type":"assistant","entrypoint":"sdk-cli","sessionId":"s1","timestamp":"2026-12-01T22:50:01Z","message":{"id":"m1","model":"claude-sonnet-5-5","role":"assistant","content":[{"type":"text","text":"Fix pull"}]}}
+"#;
+    let dir = TempDir::new("claude-entrypoint");
+    let path = dir.join("s1.jsonl");
+    std::fs::write(&path, log).unwrap();
+    let (row, _) = index_one(path.to_str().unwrap());
+    assert_eq!(row.entrypoint.as_deref(), Some("sdk-cli"));
+}
+
+#[test]
+fn a_codex_session_records_how_codex_was_started() {
+    let log = r#"{"timestamp":"2026-12-01T10:00:00Z","type":"session_meta","payload":{"id":"exec-1","timestamp":"2026-12-01T10:00:00Z","cwd":"/work/repo","source":"exec"}}
+{"timestamp":"2026-12-01T10:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Summarize the failing tests"}]}}
+"#;
+    let dir = TempDir::new("codex-entrypoint");
+    let path = dir.join("rollout-2026-12-01T10-00-00-exec-1.jsonl");
+    std::fs::write(&path, log).unwrap();
+    let (row, _) = index_one(path.to_str().unwrap());
+    assert_eq!(row.entrypoint.as_deref(), Some("exec"));
+}
+
+fn codex_with_source(test: &str, source: &str) -> Row {
+    let log = format!(
+        "{{\"timestamp\":\"2026-12-01T10:00:00Z\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"{test}\",\"timestamp\":\"2026-12-01T10:00:00Z\",\"cwd\":\"/work/repo\",\"source\":{source}}}}}\n{{\"timestamp\":\"2026-12-01T10:00:01Z\",\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"user\",\"content\":[{{\"type\":\"input_text\",\"text\":\"Summarize the failing tests\"}}]}}}}\n"
+    );
+    let dir = TempDir::new(&format!("codex-source-{test}"));
+    let path = dir.join(format!("rollout-2026-12-01T10-00-00-{test}.jsonl"));
+    std::fs::write(&path, log).unwrap();
+    index_one(path.to_str().unwrap()).0
+}
+
+#[test]
+fn a_codex_session_from_an_app_is_not_a_subagent() {
+    let row = codex_with_source("atlas", r#"{"custom":"atlas"}"#);
+    assert!(!row.is_subagent);
+    assert_eq!(row.entrypoint.as_deref(), Some("custom:atlas"));
+}
+
+#[test]
+fn a_codex_review_subagent_is_named_by_its_kind() {
+    let row = codex_with_source("review", r#"{"subagent":"review"}"#);
+    assert!(row.is_subagent);
+    assert_eq!(row.entrypoint.as_deref(), Some("subagent:review"));
+}

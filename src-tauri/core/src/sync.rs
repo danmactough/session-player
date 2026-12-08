@@ -44,8 +44,6 @@ pub enum AgentFolder {
 }
 
 impl AgentFolder {
-    const ALL: [AgentFolder; 4] = [AgentFolder::ClaudeProjects, AgentFolder::CodexSessions, AgentFolder::CodexArchived, AgentFolder::PiSessions];
-
     fn under(self, home: &Path) -> PathBuf {
         home.join(match self {
             AgentFolder::ClaudeProjects => ".claude/projects",
@@ -198,13 +196,12 @@ fn shared_name(url: &str) -> Option<String> {
     (!host.is_empty() && !path.is_empty()).then(|| format!("{host}/{path}"))
 }
 
-/// Where a session file goes on the machine that receives it: which agent folder, and its path
-/// within it.
+/// Where a file goes on the machine that receives it: which agent folder, and its path within it.
 ///
-/// A file is placed by the registered folder it is in, whichever folder that is, with `source`
-/// (which agent wrote it) saying what kind of folder it is. A file outside every registered folder
-/// is placed by the agents' standard folders below `home`.
-fn located(roots: &[PathBuf], home: &Path, source: &str, path: &Path) -> Option<(AgentFolder, PathBuf)> {
+/// This is read from the file's own path, because a registered folder can be at any level: above
+/// the agent's folder, the folder itself, or one inside it. `source` is the agent that wrote the
+/// file, and `session` the top-level session file it belongs to.
+fn located(source: &str, path: &Path, session: &Path) -> Option<(AgentFolder, PathBuf)> {
     let kind = match source {
         "claude" => AgentFolder::ClaudeProjects,
         "pi" => AgentFolder::PiSessions,
@@ -212,12 +209,22 @@ fn located(roots: &[PathBuf], home: &Path, source: &str, path: &Path) -> Option<
         "codex" => AgentFolder::CodexSessions,
         _ => return None,
     };
-    let within = |rel: &Path| if kind.per_directory() { rel.components().skip(1).collect() } else { rel.to_path_buf() };
-    let registered = roots.iter().filter_map(|root| path.strip_prefix(root).ok().map(|rel| (root.components().count(), rel))).max_by_key(|(depth, _)| *depth);
-    if let Some((_, rel)) = registered {
-        return Some((kind, within(rel)));
-    }
-    AgentFolder::ALL.iter().find_map(|folder| path.strip_prefix(folder.under(home)).ok().map(|rel| (*folder, if folder.per_directory() { rel.components().skip(1).collect() } else { rel.to_path_buf() })))
+    let rel = if kind.per_directory() {
+        // Claude Code and pi name a working directory's folder after its absolute path, so the
+        // name starts with "-". A folder laid out some other way has the session file directly in it.
+        let named = path.ancestors().skip(1).find(|a| a.file_name().is_some_and(|n| n.to_string_lossy().starts_with('-')));
+        path.strip_prefix(named.or_else(|| session.parent())?).ok()?.to_path_buf()
+    } else {
+        // Codex files sessions under year/month/day, and archived ones in no folder at all.
+        let parts: Vec<_> = path.components().collect();
+        let dated = parts.len() >= 4
+            && parts[parts.len() - 4..parts.len() - 1].iter().zip([4, 2, 2]).all(|(part, len)| {
+                let part = part.as_os_str().to_string_lossy();
+                part.len() == len && part.bytes().all(|b| b.is_ascii_digit())
+            });
+        parts[parts.len().checked_sub(if dated { 4 } else { 1 })?..].iter().collect()
+    };
+    Some((kind, rel))
 }
 
 fn write_record(out: &mut dyn Write, record: &Record) -> anyhow::Result<()> {
@@ -250,14 +257,13 @@ fn send_file(out: &mut dyn Write, place: Option<(AgentFolder, PathBuf)>, path: &
 }
 
 /// Writes the repository's sessions to `out`.
-pub fn export(conn: &Connection, home: &Path, req: &ExportRequest, out: &mut dyn Write) -> anyhow::Result<()> {
+pub fn export(conn: &Connection, req: &ExportRequest, out: &mut dyn Write) -> anyhow::Result<()> {
     let mut out = zstd::stream::write::Encoder::new(out, 3)?.auto_finish();
     let header = Header { format: FORMAT.into(), version: VERSION, repo: req.repo.clone(), exporter: host_name(), exported_at: chrono::Utc::now().timestamp_millis() };
     serde_json::to_writer(&mut out, &header)?;
     out.write_all(b"\n")?;
 
     let rows = crate::index::list(conn)?;
-    let roots: Vec<PathBuf> = crate::index::roots(conn)?.into_iter().map(PathBuf::from).collect();
     let mut names: HashMap<String, Option<RepoName>> = HashMap::new();
     let mut in_repo = |r: &SessionRow| names.entry(r.project.clone()).or_insert_with(|| repo_name(Path::new(&r.project))).as_ref() == Some(&req.repo);
     // A session imported from a bundle is a copy someone shared, not one of this machine's sessions.
@@ -288,12 +294,15 @@ pub fn export(conn: &Connection, home: &Path, req: &ExportRequest, out: &mut dyn
         })
         .collect();
     sessions.extend(subagents);
+    // The top-level session file a session's file belongs to: itself, unless it is in another's folder.
+    let session_files: Vec<&Path> = own.iter().filter(|r| !r.is_subagent).map(|r| Path::new(&r.path)).collect();
+    let session_file = |path: &'_ Path| session_files.iter().copied().find(|s| path.starts_with(s.with_extension(""))).map_or_else(|| path.to_path_buf(), Path::to_path_buf);
     let mut sent: HashSet<PathBuf> = HashSet::new();
     let mut keys: Vec<String> = Vec::new();
     for row in &sessions {
         let path = Path::new(&row.path);
         let session = SessionRef { source: row.source.clone(), native_id: row.native_id.clone(), last_event_at: row.updated_at };
-        if sent.insert(path.to_path_buf()) && send_file(&mut out, located(&roots, home, &row.source, path), path, Some(session))? {
+        if sent.insert(path.to_path_buf()) && send_file(&mut out, located(&row.source, path, &session_file(path)), path, Some(session))? {
             keys.push(annotations::session_key(row));
         }
     }
@@ -302,13 +311,13 @@ pub fn export(conn: &Connection, home: &Path, req: &ExportRequest, out: &mut dyn
     for row in &sessions {
         let path = Path::new(&row.path);
         let beside = path.with_extension("");
-        if !located(&roots, home, &row.source, path).is_some_and(|(folder, _)| folder.per_directory()) || !beside.is_dir() {
+        if !located(&row.source, path, &session_file(path)).is_some_and(|(folder, _)| folder.per_directory()) || !beside.is_dir() {
             continue;
         }
         for entry in walkdir::WalkDir::new(&beside).sort_by_file_name().into_iter().filter_map(Result::ok) {
             // A session file found here that wasn't sent above belongs to no session in the index; it stays behind.
             if entry.file_type().is_file() && !crate::parse::is_session_path(entry.path()) && sent.insert(entry.path().to_path_buf()) {
-                send_file(&mut out, located(&roots, home, &row.source, entry.path()), entry.path(), None)?;
+                send_file(&mut out, located(&row.source, entry.path(), &session_file(path)), entry.path(), None)?;
             }
         }
     }

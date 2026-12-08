@@ -111,6 +111,9 @@ fn handle_message(
     if p.cwd.is_none() {
         p.cwd = str_of(v, "cwd").map(str::to_string);
     }
+    if p.entrypoint.is_none() {
+        p.entrypoint = str_of(v, "entrypoint").map(str::to_string);
+    }
     if let Some(b) = str_of(v, "gitBranch").filter(|b| !b.is_empty() && *b != "HEAD") {
         p.git_branch = Some(b.to_string());
     }

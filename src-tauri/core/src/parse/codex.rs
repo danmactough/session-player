@@ -52,6 +52,17 @@ pub fn parse(path: &Path) -> anyhow::Result<Parsed> {
                     p.native_id = id.to_string();
                 }
                 p.cwd = str_of(payload, "cwd").map(str::to_string);
+                // A string ("cli", "exec", ...) or an object with one key: {"custom":"atlas"},
+                // {"internal":"guardian"} or {"subagent":...}.
+                let source = payload.get("source").unwrap_or(&Value::Null);
+                p.entrypoint = match source {
+                    Value::String(s) => Some(s.clone()),
+                    Value::Object(map) => map.iter().next().map(|(kind, v)| match v.as_str() {
+                        Some(name) => format!("{kind}:{name}"),
+                        None => kind.clone(),
+                    }),
+                    _ => None,
+                };
                 p.git_branch = payload
                     .get("git")
                     .and_then(|g| str_of(g, "branch"))
@@ -59,17 +70,17 @@ pub fn parse(path: &Path) -> anyhow::Result<Parsed> {
                 p.started_at = parse_ts(payload.get("timestamp")).or(ts);
                 // The guardian subagent only approves or refuses the main
                 // agent's riskier actions; its reviews aren't worth reading.
-                guardian = find_key(payload.get("source").unwrap_or(&Value::Null), "other").as_deref() == Some("guardian")
+                guardian = find_key(source, "other").as_deref() == Some("guardian")
+                    || str_of(source, "internal") == Some("guardian")
                     || str_of(payload, "thread_source") == Some("guardian_review");
-                if payload.get("source").is_some_and(Value::is_object) {
+                if let Some(source) = source.get("subagent") {
                     p.is_subagent = true;
-                    let source = payload.get("source").unwrap();
                     p.parent_id = find_key(source, "parent_thread_id");
                     // A role is optional; every spawned agent gets a nickname.
                     // Other subagents are named by kind: {"subagent":"review"}.
                     p.agent_type = find_key(source, "agent_role")
                         .or_else(|| find_key(source, "agent_nickname"))
-                        .or_else(|| find_key(source, "subagent"));
+                        .or_else(|| source.as_str().map(str::to_string));
                     // "/root/explorer": the name the parent gave the task.
                     task = find_key(source, "agent_path").and_then(|a| a.rsplit('/').next().map(str::to_string));
                 }

@@ -416,7 +416,13 @@ fn handle_entry(p: &mut Parsed, v: &Value) {
             let mut imgs = Vec::new();
             let text = content_text(v.get("content").unwrap_or(&Value::Null), &mut imgs);
             if !text.trim().is_empty() {
-                p.events.push(Event::new(EventKind::System, ts, text));
+                let mut e = Event::new(EventKind::System, ts, text);
+                if let Some((first, rest)) = e.text.split_once('\n').filter(|(first, _)| first.starts_with("Workflow child ")) {
+                    e.title = Some(first.replace("**", ""));
+                    // Two trailing spaces keep each field on its own line in Markdown.
+                    e.text = rest.replace('\n', "  \n");
+                }
+                p.events.push(e);
             }
         }
         "message" => {
@@ -428,23 +434,21 @@ fn handle_entry(p: &mut Parsed, v: &Value) {
                     let mut e = Event::new(EventKind::User, ts, "");
                     e.text = content_text(content, &mut e.images).trim().to_string();
                     // Skill invocations inline the whole SKILL.md ahead of the user's text.
+                    let mut skill = None;
                     if e.text.starts_with("<skill name=\"") {
                         let name = between(&e.text, "<skill name=\"", "\"").unwrap_or("skill");
-                        p.events.push(Event::new(EventKind::Command, ts, format!("/skill:{name}")));
+                        e.title = Some(name.to_string());
                         // Attributes are read from the opening tag only; the body can mention anything.
                         let open = e.text.find('>').map_or(e.text.as_str(), |i| &e.text[..i]);
                         let location = between(open, "location=\"", "\"").unwrap_or(name);
-                        if let Some(body) = between(&e.text, ">", "</skill>") {
-                            p.events.push(super::context_event(ContextKind::Skill, location, ts, body));
-                        }
-                        e.text = match e.text.find("</skill>") {
-                            Some(i) => e.text[i + "</skill>".len()..].trim().to_string(),
-                            None => String::new(),
-                        };
+                        skill = between(&e.text, ">", "</skill>").map(|body| super::context_event(ContextKind::Skill, location, ts, body));
+                        let rest = e.text.find("</skill>").map_or("", |i| e.text[i + "</skill>".len()..].trim());
+                        e.text = format!("/skill:{} {rest}", e.title.as_deref().unwrap_or("skill")).trim_end().to_string();
                     }
                     if !e.text.is_empty() || !e.images.is_empty() {
                         p.events.push(e);
                     }
+                    p.events.extend(skill);
                 }
                 // A subagent run records its system prompt in sections: the
                 // agent's definition (named by <active_agent>, in the preamble

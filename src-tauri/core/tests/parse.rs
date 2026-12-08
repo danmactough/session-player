@@ -119,7 +119,7 @@ fn pi_session() {
     assert_eq!(row.title, "Caching plan review");
     assert_eq!(row.models, vec!["glm-5".to_string()]);
     // The skill's SKILL.md stays in the transcript as context.
-    assert_eq!(events, vec!["command:/skill:grill-me", "context:long skill body", "user:stress test my caching plan", "assistant:kept branch"]);
+    assert_eq!(events, vec!["user:/skill:grill-me stress test my caching plan", "context:long skill body", "assistant:kept branch"]);
     // Tokens include every model call, abandoned branches too.
     assert_eq!(row.output_tokens, 3);
 }
@@ -343,7 +343,7 @@ fn pi_project_instructions_agents_and_skills_are_context() {
         ]
     );
     let texts: Vec<_> = events.iter().filter(|e| e.context.is_none()).map(|e| e.text.as_str()).collect();
-    assert_eq!(texts, ["/skill:grill-me", "stress test my plan", "Here goes."]);
+    assert_eq!(texts, ["/skill:grill-me stress test my plan", "Here goes."]);
 }
 
 #[test]

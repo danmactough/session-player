@@ -143,6 +143,8 @@ export function toolSummary(name: string | undefined, input: string): string {
   const n = (name || "").toLowerCase();
   const path = pick("file_path", "path", "notebook_path", "filePath", "file");
   if (path && /read|write|edit|notebook|ls/.test(n)) return tildify(path);
+  const task = pick("description");
+  if (task && (n === "agent" || n === "task")) return firstLine(task);
   const cmd = pick("command", "cmd");
   if (cmd) return firstLine(cmd);
   const q = pick("pattern", "query", "url", "prompt", "description", "skill", "action", "subject");

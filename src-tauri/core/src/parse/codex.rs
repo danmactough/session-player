@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde_json::Value;
@@ -148,6 +149,7 @@ pub fn parse(path: &Path) -> anyhow::Result<Parsed> {
             (None, None) => None,
         };
     }
+    note_session_exits(&mut p.events);
     // Numbered before code-mode wrappers are dropped: a wrapper is dropped
     // only once its commands appear, which in a running session can be later,
     // and numbering after would shift every later anchor when it happens.
@@ -206,10 +208,19 @@ fn handle_item(p: &mut Parsed, item: &Value, ts: Option<i64>, model: Option<&str
             let trimmed = text.trim();
             if role == "user" {
                 if let Some(context) = injected_context(trimmed, ts) {
+                    if trimmed.starts_with("<skill>")
+                        && let Some(name) = super::between(trimmed, "<name>", "</name>")
+                    {
+                        mark_skill_prompt(&mut p.events, name.trim());
+                    }
                     p.events.push(context);
                     return;
                 }
                 if INJECTED_PREFIXES.iter().any(|pre| trimmed.starts_with(pre)) {
+                    return;
+                }
+                if trimmed.starts_with("<subagent_notification>") {
+                    p.events.push(subagent_notice(trimmed, ts, &p.events));
                     return;
                 }
                 if let Some((reference, request)) = chatgpt_handoff(trimmed, ts) {
@@ -304,6 +315,77 @@ fn handle_item(p: &mut Parsed, item: &Value, ts: Option<i64>, model: Option<&str
         e.model = model.map(str::to_string);
     }
     p.events.push(e);
+}
+
+/// The prompt that asked for a skill by name ("$skill"). A skill the model
+/// loads itself leaves the prompt before it unmarked.
+fn mark_skill_prompt(events: &mut [Event], skill: &str) {
+    let Some(e) = events.iter_mut().rev().find(|e| e.kind == EventKind::User) else { return };
+    let mention = format!("${skill}");
+    if e.text.split(|c: char| !(c.is_alphanumeric() || "$-_:".contains(c))).any(|word| word == mention) {
+        e.title = Some(skill.to_string());
+    }
+}
+
+/// A subagent's outcome, which Codex records as a user message.
+fn subagent_notice(text: &str, ts: Option<i64>, prior: &[Event]) -> Event {
+    let body = super::between(text, "<subagent_notification>", "</subagent_notification>").unwrap_or(text).trim();
+    let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let agent = str_of(&parsed, "agent_id").or_else(|| str_of(&parsed, "agent_path"));
+    let status = parsed.get("status");
+    let (state, report) = match status.and_then(Value::as_object).and_then(|s| s.iter().next()) {
+        Some((state, report)) => (state.as_str(), report.as_str()),
+        None => (status.and_then(Value::as_str).unwrap_or("reported"), None),
+    };
+    let outcome = if state == "completed" { "finished" } else { state };
+    let spawn = agent.and_then(|id| {
+        prior.iter().find_map(|r| {
+            let call_id = r.call_id.as_deref().filter(|_| r.kind == EventKind::ToolResult && r.text.contains(id))?;
+            let spawned = prior.iter().any(|c| c.call_id.as_deref() == Some(call_id) && c.tool_name.as_deref() == Some("spawn_agent"));
+            spawned.then(|| call_id.to_string())
+        })
+    });
+    let mut e = Event::new(EventKind::System, ts, report.unwrap_or(body));
+    e.title = Some(format!("Agent \"{}\" {outcome}", agent.unwrap_or("subagent")));
+    e.call_id = spawn;
+    e.is_error = state == "errored";
+    e
+}
+
+/// A command that outlives its call keeps a session ID, and its exit code
+/// arrives on a later `write_stdin`. A notice there ties it to the command.
+fn note_session_exits(events: &mut Vec<Event>) {
+    let mut calls: HashMap<String, (String, Value)> = HashMap::new();
+    let mut running: HashMap<i64, (String, String)> = HashMap::new();
+    let mut notices = Vec::new();
+    for (i, e) in events.iter().enumerate() {
+        let Some(id) = e.call_id.as_deref() else { continue };
+        if e.kind == EventKind::ToolCall {
+            let input = serde_json::from_str(&e.text).unwrap_or(Value::Null);
+            calls.insert(id.to_string(), (e.tool_name.clone().unwrap_or_default(), input));
+            continue;
+        }
+        let Some((tool, input)) = calls.get(id).filter(|_| e.kind == EventKind::ToolResult) else { continue };
+        // Only Codex's own header, not what the command printed.
+        let header = e.text.split("Output:").next().unwrap_or("");
+        if tool == "exec_command" {
+            if let Some(session) = header.split_once("running with session ID ").and_then(|(_, s)| super::leading_int(s)) {
+                running.insert(session, (id.to_string(), str_of(input, "cmd").unwrap_or("").to_string()));
+            }
+        } else if tool == "write_stdin" {
+            let session = input.get("session_id").and_then(Value::as_i64);
+            if let (Some(code), Some(session)) = (super::exit_code(header), session)
+                && let Some((started_by, cmd)) = running.remove(&session)
+            {
+                let mut notice = Event::new(EventKind::System, e.ts, format!("Command \"{cmd}\" exited with code {code}"));
+                notice.call_id = Some(started_by);
+                notices.push((i + 1, notice));
+            }
+        }
+    }
+    for (at, notice) in notices.into_iter().rev() {
+        events.insert(at, notice);
+    }
 }
 
 /// A task handed off from a ChatGPT chat opens with that chat, then the

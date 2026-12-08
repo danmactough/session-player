@@ -120,10 +120,14 @@ fn handle_message(
     if v.get("isMeta").and_then(Value::as_bool) == Some(true) {
         // A skill's SKILL.md is sent as a hidden message; other hidden
         // messages are harness notes.
+        if let Some(origin) = v.get("origin") {
+            push_hand_back(p, origin, parse_ts(v.get("timestamp")));
+        }
         let mut images = Vec::new();
         let text = content_text(v.get("message").and_then(|m| m.get("content")).unwrap_or(&Value::Null), &mut images);
         if let Some(rest) = text.strip_prefix("Base directory for this skill:") {
             let (dir, body) = rest.split_once('\n').unwrap_or((rest, ""));
+            mark_skill_prompt(p, dir.trim().trim_end_matches('/').rsplit('/').next().unwrap_or(""));
             p.events.push(super::context_event(ContextKind::Skill, dir, parse_ts(v.get("timestamp")), body));
         }
         return;
@@ -246,6 +250,18 @@ fn handle_message(
     }
 }
 
+/// A slash command is a prompt when it turns out to load a skill, which only
+/// the message after it shows. A skill the model loads itself follows no command.
+fn mark_skill_prompt(p: &mut Parsed, skill: &str) {
+    let Some(e) = p.events.iter_mut().rev().find(|e| e.kind != EventKind::Context) else { return };
+    let command = e.text.split_whitespace().next().and_then(|c| c.strip_prefix('/'));
+    // A plugin's skill is invoked as "/plugin:skill".
+    if e.kind == EventKind::Command && command.and_then(|c| c.rsplit(':').next()) == Some(skill) {
+        e.kind = EventKind::User;
+        e.title = Some(skill.to_string());
+    }
+}
+
 /// What the harness put in the prompt: instruction files (CLAUDE.md and
 /// friends), MCP servers' instructions, and, in a subagent's log, its
 /// agent definition (the first part of the system prompt; Claude Code's own
@@ -302,6 +318,15 @@ fn handle_attachment(p: &mut Parsed, v: &Value, agent: Option<&str>) {
     let ts = parse_ts(v.get("timestamp"));
     if let Some(a) = v.get("attachment") {
         handle_context_attachment(p, a, ts, agent);
+        // What arrives while the agent is mid-turn is recorded only here, not as a user message.
+        if str_of(a, "type") == Some("queued_command") {
+            if let Some(origin) = a.get("origin") {
+                push_hand_back(p, origin, ts);
+            }
+            if let (Some("task-notification"), Some(prompt)) = (str_of(a, "commandMode"), str_of(a, "prompt")) {
+                push_user_text(p, prompt, ts, v.get("isSidechain").and_then(Value::as_bool) == Some(true));
+            }
+        }
     }
     let Some(a) = v.get("attachment").filter(|a| str_of(a, "type") == Some("file")) else {
         return;
@@ -326,6 +351,13 @@ fn handle_attachment(p: &mut Parsed, v: &Value, agent: Option<&str>) {
 
 fn push_user_text(p: &mut Parsed, raw: &str, ts: Option<i64>, sidechain: bool) {
     if let Some(mut e) = user_text_event(raw, ts) {
+        // A notice about a job cut off with its session names only the task;
+        // the call that started it is the first result that mentions that ID.
+        if e.kind == EventKind::System && e.call_id.is_none() && raw.trim_start().starts_with("<task-notification>") {
+            e.call_id = between(raw, "<task-id>", "</task-id>").and_then(|task| {
+                p.events.iter().find(|r| r.kind == EventKind::ToolResult && r.text.contains(task))?.call_id.clone()
+            });
+        }
         e.sidechain = sidechain;
         p.events.push(e);
     }
@@ -350,8 +382,7 @@ pub fn user_text_event(raw: &str, ts: Option<i64>) -> Option<Event> {
     } else if s.starts_with("[Request interrupted") {
         Event::new(EventKind::System, ts, "Interrupted by user")
     } else if s.starts_with("<task-notification>") || s.starts_with("<bash-notification>") {
-        let summary = between(s, "<summary>", "</summary>").unwrap_or(s).trim();
-        Event::new(EventKind::System, ts, summary)
+        task_notification(s, ts)
     } else if s.starts_with("<bash-input>") {
         let cmd = between(s, "<bash-input>", "</bash-input>").unwrap_or("").trim();
         Event::new(EventKind::Command, ts, format!("! {cmd}"))
@@ -371,6 +402,66 @@ pub fn user_text_event(raw: &str, ts: Option<i64>) -> Option<Event> {
         Event::new(EventKind::User, ts, cleaned)
     };
     Some(e)
+}
+
+/// A notice with output or a report is titled by its summary, with that detail as its text.
+fn task_notification(s: &str, ts: Option<i64>) -> Event {
+    let summary = unescape(between(s, "<summary>", "</summary>").unwrap_or(s).trim());
+    // A background command's summary quotes its whole script.
+    let quoted = summary.split_once('"').and_then(|(kind, rest)| Some((kind, rest.rsplit_once('"')?)));
+    let mut headline = match quoted {
+        Some((kind, (script, outcome))) => {
+            let short: String = script.lines().next().unwrap_or("").chars().take(60).collect();
+            let cut = if short == script { "" } else { " …" };
+            format!("{kind}\"{short}{cut}\"{outcome}")
+        }
+        None => summary.clone(),
+    };
+    let body = |tag: &str| {
+        let (_, rest) = s.split_once(&format!("<{tag}>"))?;
+        let (body, _) = rest.rsplit_once(&format!("</{tag}>"))?;
+        Some(unescape(body.trim()))
+    };
+    let output = body("event");
+    if let Some(code) = output.as_deref().and_then(|o| between(o, "[exited with code ", "]")) {
+        headline = format!("{headline} (exit code {code})");
+    }
+    // A report is Markdown; command output is fenced so its line breaks survive.
+    let detail = body("result").or_else(|| output.map(|o| format!("~~~~\n{o}\n~~~~")));
+    let mut e = match detail {
+        Some(detail) => {
+            let mut e = Event::new(EventKind::System, ts, detail);
+            e.title = Some(headline);
+            e
+        }
+        None => Event::new(EventKind::System, ts, headline),
+    };
+    e.call_id = between(s, "<tool-use-id>", "</tool-use-id>").map(str::to_string);
+    e.is_error = between(s, "<status>", "</status>") == Some("failed");
+    e
+}
+
+fn unescape(s: &str) -> String {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+}
+
+/// A subagent's final report to the session that started it.
+fn push_hand_back(p: &mut Parsed, origin: &Value, ts: Option<i64>) {
+    if origin.get("handback").and_then(Value::as_bool) != Some(true) {
+        return;
+    }
+    let call_id = str_of(origin, "handbackToolUseId");
+    let task = p
+        .events
+        .iter()
+        .find(|e| e.kind == EventKind::ToolCall && e.call_id.as_deref() == call_id)
+        .and_then(|e| serde_json::from_str::<Value>(&e.text).ok())
+        .and_then(|input| str_of(&input, "description").map(str::to_string));
+    let name = task.as_deref().or_else(|| str_of(origin, "name")).unwrap_or("subagent");
+    let mut e = Event::new(EventKind::System, ts, str_of(origin, "handbackReportText").unwrap_or(""));
+    e.title = Some(format!("Agent \"{name}\" finished"));
+    e.call_id = call_id.map(str::to_string);
+    p.events.push(e);
 }
 
 /// "<command-name>/model</command-name><command-args>haiku</command-args>" -> "/model haiku"

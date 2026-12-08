@@ -3,6 +3,7 @@ import type { SessionEvent, SessionRow } from "../types";
 export interface ToolStep {
   call: SessionEvent;
   result?: SessionEvent;
+  background?: boolean;
 }
 
 export type Block =
@@ -11,7 +12,7 @@ export type Block =
   | { type: "thinking"; ev: SessionEvent }
   | { type: "tools"; steps: ToolStep[] }
   | { type: "command"; ev: SessionEvent; output?: SessionEvent }
-  | { type: "system"; ev: SessionEvent }
+  | { type: "system"; ev: SessionEvent; call?: SessionEvent }
   | { type: "compaction"; ev: SessionEvent }
   | { type: "reference"; ev: SessionEvent }
   /** An instruction file, skill, agent definition or MCP server's instructions given to the agent. */
@@ -43,6 +44,9 @@ export function buildBlocks(
     if (e.kind === "tool_result" && e.call_id) results.set(e.call_id, e);
   }
   const callIds = new Set(events.filter((e) => e.kind === "tool_call" && e.call_id).map((e) => e.call_id!));
+  const calls = new Map(events.filter((e) => e.kind === "tool_call" && e.call_id).map((e) => [e.call_id!, e]));
+  // A call that a later notice reports on ran in the background, whether or not it was started there.
+  const noticed = new Set(events.filter((e) => e.kind === "system" && e.call_id).map((e) => e.call_id!));
 
   const blocks: Block[] = [];
   if (forks.from) blocks.push({ type: "fork_from", ...forks.from });
@@ -62,7 +66,11 @@ export function buildBlocks(
         blocks.push({ type: "thinking", ev: e });
         break;
       case "tool_call": {
-        const step = { call: e, result: e.call_id ? results.get(e.call_id) : undefined };
+        const step = {
+          call: e,
+          result: e.call_id ? results.get(e.call_id) : undefined,
+          background: noticed.has(e.call_id ?? "") || /"run_in_background":\s*true/.test(e.text),
+        };
         const last = blocks[blocks.length - 1];
         if (last && last.type === "tools") last.steps.push(step);
         else blocks.push({ type: "tools", steps: [step] });
@@ -74,7 +82,7 @@ export function buildBlocks(
       case "command": {
         const next = events[i + 1];
         // Shell escapes and slash commands are followed by their output as a system event.
-        if (next && next.kind === "system" && next.text !== "Interrupted by user") {
+        if (next && next.kind === "system" && !next.title && next.text !== "Interrupted by user") {
           blocks.push({ type: "command", ev: e, output: next });
           i++;
         } else {
@@ -83,7 +91,7 @@ export function buildBlocks(
         break;
       }
       case "system":
-        blocks.push({ type: "system", ev: e });
+        blocks.push({ type: "system", ev: e, call: e.call_id ? calls.get(e.call_id) : undefined });
         break;
       case "compaction":
         blocks.push({ type: "compaction", ev: e });
@@ -115,6 +123,8 @@ export function blockText(b: Block): string {
       return b.source.title;
     case "fork_to":
       return b.child.title;
+    case "system":
+      return b.ev.title ? `${b.ev.title}\n${b.ev.text}` : b.ev.text;
     default:
       return b.ev.text;
   }

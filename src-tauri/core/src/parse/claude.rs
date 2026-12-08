@@ -335,6 +335,13 @@ fn handle_attachment(p: &mut Parsed, v: &Value, agent: Option<&str>) {
 
 fn push_user_text(p: &mut Parsed, raw: &str, ts: Option<i64>, sidechain: bool) {
     if let Some(mut e) = user_text_event(raw, ts) {
+        // A notice about a job cut off with its session names only the task;
+        // the call that started it is the first result that mentions that ID.
+        if e.kind == EventKind::System && e.call_id.is_none() && raw.trim_start().starts_with("<task-notification>") {
+            e.call_id = between(raw, "<task-id>", "</task-id>").and_then(|task| {
+                p.events.iter().find(|r| r.kind == EventKind::ToolResult && r.text.contains(task))?.call_id.clone()
+            });
+        }
         e.sidechain = sidechain;
         p.events.push(e);
     }

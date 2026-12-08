@@ -592,6 +592,63 @@ mod tests {
     }
 
     #[test]
+    fn claude_notices_without_a_call_id_find_the_launch_by_task_id() {
+        let path = std::env::temp_dir().join(format!("sp-task-id-{}.jsonl", std::process::id()));
+        let launch = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"agentId: a77"}]}}"#;
+        let notice = r#"{"type":"user","message":{"content":"<task-notification>\n<task-id>a77</task-id>\n<summary>Agent \"x\" didn't finish</summary>\n</task-notification>"}}"#;
+        std::fs::write(&path, format!("{launch}\n{notice}\n")).unwrap();
+        let parsed = super::claude::parse(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(parsed.events[1].call_id.as_deref(), Some("t1"));
+    }
+
+    #[test]
+    fn codex_background_commands_and_subagents_report_back_to_their_calls() {
+        let path = std::env::temp_dir().join(format!("sp-codex-jobs-{}.jsonl", std::process::id()));
+        let item = |payload: serde_json::Value| serde_json::json!({"type": "response_item", "payload": payload}).to_string();
+        let call = |id: &str, name: &str, args: &str| item(serde_json::json!({"type": "function_call", "name": name, "call_id": id, "arguments": args}));
+        let out = |id: &str, output: &str| item(serde_json::json!({"type": "function_call_output", "call_id": id, "output": output}));
+        let notice = "<subagent_notification>\n{\"agent_id\":\"a1\",\"status\":{\"completed\":\"One finding.\"}}\n</subagent_notification>";
+        let lines = [
+            call("c1", "exec_command", r#"{"cmd":"npm test"}"#),
+            out("c1", "Process running with session ID 4\nOutput:\n"),
+            call("c2", "spawn_agent", "{}"),
+            out("c2", r#"{"agent_id":"a1"}"#),
+            call("c3", "write_stdin", r#"{"session_id":4}"#),
+            out("c3", "Process exited with code 1\nOutput:\nfail"),
+            item(serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": notice}]})),
+        ];
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        let parsed = super::codex::parse(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(parsed.events.iter().all(|e| e.kind != crate::model::EventKind::User));
+        let notices: Vec<_> = parsed
+            .events
+            .iter()
+            .filter(|e| e.kind == crate::model::EventKind::System)
+            .map(|e| (e.call_id.as_deref(), e.title.as_deref(), e.text.as_str()))
+            .collect();
+        assert_eq!(
+            notices,
+            [
+                (Some("c1"), None, "Command \"npm test\" exited with code 1"),
+                (Some("c2"), Some("Agent \"a1\" finished"), "One finding."),
+            ]
+        );
+    }
+
+    #[test]
+    fn pi_workflow_notices_are_titled_by_their_first_line() {
+        let path = std::env::temp_dir().join(format!("sp-pi-notice-{}.jsonl", std::process::id()));
+        let line = r#"{"type":"custom_message","id":"a","content":"Workflow child completed: **review**\nChild run: r1\nStatus: running"}"#;
+        std::fs::write(&path, format!("{line}\n")).unwrap();
+        let parsed = super::pi::parse(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let e = &parsed.events[0];
+        assert_eq!((e.title.as_deref(), e.text.as_str()), (Some("Workflow child completed: review"), "Child run: r1  \nStatus: running"));
+    }
+
+    #[test]
     fn plain_prompts_are_unchanged() {
         assert_eq!(normalize_prompt("  fix the flaky test  "), "fix the flaky test");
     }

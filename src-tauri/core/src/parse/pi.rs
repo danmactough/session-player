@@ -416,7 +416,13 @@ fn handle_entry(p: &mut Parsed, v: &Value) {
             let mut imgs = Vec::new();
             let text = content_text(v.get("content").unwrap_or(&Value::Null), &mut imgs);
             if !text.trim().is_empty() {
-                p.events.push(Event::new(EventKind::System, ts, text));
+                let mut e = Event::new(EventKind::System, ts, text);
+                if let Some((first, rest)) = e.text.split_once('\n').filter(|(first, _)| first.starts_with("Workflow child ")) {
+                    e.title = Some(first.replace("**", ""));
+                    // Two trailing spaces keep each field on its own line in Markdown.
+                    e.text = rest.replace('\n', "  \n");
+                }
+                p.events.push(e);
             }
         }
         "message" => {

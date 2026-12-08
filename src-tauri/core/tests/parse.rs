@@ -343,7 +343,7 @@ fn pi_project_instructions_agents_and_skills_are_context() {
         ]
     );
     let texts: Vec<_> = events.iter().filter(|e| e.context.is_none()).map(|e| e.text.as_str()).collect();
-    assert_eq!(texts, ["/skill:grill-me", "stress test my plan", "Here goes."]);
+    assert_eq!(texts, ["/skill:grill-me stress test my plan", "Here goes."]);
 }
 
 #[test]

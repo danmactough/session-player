@@ -127,6 +127,7 @@ fn handle_message(
         let text = content_text(v.get("message").and_then(|m| m.get("content")).unwrap_or(&Value::Null), &mut images);
         if let Some(rest) = text.strip_prefix("Base directory for this skill:") {
             let (dir, body) = rest.split_once('\n').unwrap_or((rest, ""));
+            mark_skill_prompt(p, dir.trim().trim_end_matches('/').rsplit('/').next().unwrap_or(""));
             p.events.push(super::context_event(ContextKind::Skill, dir, parse_ts(v.get("timestamp")), body));
         }
         return;
@@ -246,6 +247,18 @@ fn handle_message(
         e.model = model.clone();
         e.sidechain = sidechain;
         p.events.push(e);
+    }
+}
+
+/// A slash command is a prompt when it turns out to load a skill, which only
+/// the message after it shows. A skill the model loads itself follows no command.
+fn mark_skill_prompt(p: &mut Parsed, skill: &str) {
+    let Some(e) = p.events.iter_mut().rev().find(|e| e.kind != EventKind::Context) else { return };
+    let command = e.text.split_whitespace().next().and_then(|c| c.strip_prefix('/'));
+    // A plugin's skill is invoked as "/plugin:skill".
+    if e.kind == EventKind::Command && command.and_then(|c| c.rsplit(':').next()) == Some(skill) {
+        e.kind = EventKind::User;
+        e.title = Some(skill.to_string());
     }
 }
 

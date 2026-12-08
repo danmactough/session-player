@@ -208,6 +208,11 @@ fn handle_item(p: &mut Parsed, item: &Value, ts: Option<i64>, model: Option<&str
             let trimmed = text.trim();
             if role == "user" {
                 if let Some(context) = injected_context(trimmed, ts) {
+                    if trimmed.starts_with("<skill>")
+                        && let Some(name) = super::between(trimmed, "<name>", "</name>")
+                    {
+                        mark_skill_prompt(&mut p.events, name.trim());
+                    }
                     p.events.push(context);
                     return;
                 }
@@ -310,6 +315,16 @@ fn handle_item(p: &mut Parsed, item: &Value, ts: Option<i64>, model: Option<&str
         e.model = model.map(str::to_string);
     }
     p.events.push(e);
+}
+
+/// The prompt that asked for a skill by name ("$skill"). A skill the model
+/// loads itself leaves the prompt before it unmarked.
+fn mark_skill_prompt(events: &mut [Event], skill: &str) {
+    let Some(e) = events.iter_mut().rev().find(|e| e.kind == EventKind::User) else { return };
+    let mention = format!("${skill}");
+    if e.text.split(|c: char| !(c.is_alphanumeric() || "$-_:".contains(c))).any(|word| word == mention) {
+        e.title = Some(skill.to_string());
+    }
 }
 
 /// A subagent's outcome, which Codex records as a user message.

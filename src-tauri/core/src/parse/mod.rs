@@ -649,6 +649,28 @@ mod tests {
     }
 
     #[test]
+    fn invoked_skills_are_prompts() {
+        use crate::model::EventKind::{Command, Context, User};
+        let path = std::env::temp_dir().join(format!("sp-skill-prompt-{}.jsonl", std::process::id()));
+        let kinds = |lines: &[String], parse: fn(&std::path::Path) -> anyhow::Result<crate::model::Parsed>| {
+            std::fs::write(&path, lines.join("\n")).unwrap();
+            let parsed = parse(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            parsed.events.iter().map(|e| (e.kind, e.title.clone())).collect::<Vec<_>>()
+        };
+        let skill = Some("explain-diff".to_string());
+
+        let command = |name: &str| serde_json::json!({"type": "user", "message": {"content": format!("<command-name>/{name}</command-name>")}}).to_string();
+        let body = serde_json::json!({"type": "user", "isMeta": true, "message": {"content": "Base directory for this skill: /s/explain-diff\nbody"}}).to_string();
+        let claude = [command("clear"), command("tools:explain-diff"), body];
+        assert_eq!(kinds(&claude, super::claude::parse), [(Command, None), (User, skill.clone()), (Context, None)]);
+
+        let message = |text: &str| serde_json::json!({"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}}).to_string();
+        let codex = [message("$explain-diff PR 42"), message("<skill>\n<name>explain-diff</name>\nbody\n</skill>")];
+        assert_eq!(kinds(&codex, super::codex::parse), [(User, skill), (Context, None)]);
+    }
+
+    #[test]
     fn plain_prompts_are_unchanged() {
         assert_eq!(normalize_prompt("  fix the flaky test  "), "fix the flaky test");
     }

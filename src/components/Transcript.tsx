@@ -882,7 +882,10 @@ const BlockView = memo(function BlockView({
       return (
         <section className={`b-user ${b.ev.sidechain ? "side" : ""}`}>
           <div className="b-label">
-            <span>{b.ev.sidechain ? "Delegated" : `Prompt ${b.turn}`}</span>
+            <span>
+              {b.ev.sidechain ? "Delegated" : `Prompt ${b.turn}`}
+              {b.ev.title && " · Skill"}
+            </span>
             <time>{clock(b.ev.ts)}</time>
           </div>
           <Images images={b.ev.images} />

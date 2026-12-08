@@ -916,6 +916,7 @@ const BlockView = memo(function BlockView({
         </section>
       );
     case "system":
+      if (b.call || b.ev.title) return <Notice ev={b.ev} call={b.call} reveal={reveal?.n} />;
       return b.ev.is_error ? (
         // Laid out like a failed tool call: guide line, red dot, message.
         <div className="b-system err">
@@ -1005,6 +1006,36 @@ function ContextBlock({ ev, reveal }: { ev: SessionEvent; reveal?: number }) {
           <Markdown text={ev.text} className="context-md" />
         </>
       )}
+    </section>
+  );
+}
+
+/** The outcome of a background task or subagent, labelled like the call that
+ * started it, with any output or report folded. */
+function Notice({ ev, call, reveal }: { ev: SessionEvent; call?: SessionEvent; reveal?: number }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (reveal) setOpen(true);
+  }, [reveal]);
+  const headline = ev.title ?? ev.text;
+  const detail = ev.title ? ev.text : "";
+  return (
+    <section className="b-tools">
+      <div className={`tool ${ev.is_error ? "error" : "ok"}`}>
+        <button className="tool-head" onClick={() => setOpen((o) => !o)} disabled={!detail} aria-expanded={detail ? open : undefined}>
+          <span className="dot" />
+          {call && <span className="tool-name">{toolLabel(call.tool_name)}</span>}
+          <span className="tool-sum">{call ? toolSummary(call.tool_name, call.text) : headline}</span>
+          {/* The call already names the task, so only what follows its quoted name is new. */}
+          {call && <span className="tool-flag">{headline.slice(headline.lastIndexOf('"') + 1).trim()}</span>}
+          {detail && <span className="tool-flag">{open ? "▾" : "▸"}</span>}
+        </button>
+        {open && (
+          <div className="tool-body">
+            <Markdown text={detail} className="reference-md" />
+          </div>
+        )}
+      </div>
     </section>
   );
 }
@@ -1101,6 +1132,7 @@ function ToolRow({
         <span className="dot" />
         <span className="tool-name">{toolLabel(call.tool_name)}</span>
         <span className="tool-sum">{summary}</span>
+        {step.background && <span className="tool-flag">background</span>}
         {result?.images?.length ? <span className="tool-flag">image</span> : null}
         {result?.exit_code && !result.is_error ? <span className="tool-flag">exit {result.exit_code}</span> : null}
       </button>

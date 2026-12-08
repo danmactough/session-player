@@ -1693,6 +1693,7 @@ mark {
   color: var(--err);
 }
 .tool-flag {
+  flex: none;
   font: 10px var(--mono);
   color: var(--faint);
 }

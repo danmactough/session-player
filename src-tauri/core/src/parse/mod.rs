@@ -548,6 +548,50 @@ mod tests {
     }
 
     #[test]
+    fn claude_queued_task_notifications_are_shown() {
+        let path = std::env::temp_dir().join(format!("sp-queued-notification-{}.jsonl", std::process::id()));
+        let line = r#"{"type":"attachment","timestamp":"2026-01-01T00:00:00Z","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"<task-notification>\n<task-id>b1</task-id>\n<summary>Background command \"npm test\" completed (exit code 0)</summary>\n</task-notification>"}}"#;
+        std::fs::write(&path, format!("{line}\n")).unwrap();
+        let parsed = super::claude::parse(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let events: Vec<_> = parsed.events.iter().map(|e| (e.kind, e.text.as_str())).collect();
+        assert_eq!(events, [(crate::model::EventKind::System, "Background command \"npm test\" completed (exit code 0)")]);
+    }
+
+    #[test]
+    fn claude_task_notification_details_sit_under_a_one_line_title() {
+        let e = super::claude::user_text_event(
+            "<task-notification>\n<status>completed</status>\n<summary>Monitor \"a &amp; b\" stream ended</summary>\n<event>M app.js\n[exited with code 0]</event>\n</task-notification>",
+            None,
+        )
+        .unwrap();
+        assert_eq!(e.title.as_deref(), Some("Monitor \"a & b\" stream ended (exit code 0)"));
+        assert_eq!(e.text, "~~~~\nM app.js\n[exited with code 0]\n~~~~");
+
+        let e = super::claude::user_text_event(
+            "<task-notification>\n<tool-use-id>t9</tool-use-id>\n<status>failed</status>\n<summary>Background command \"cat &lt;&lt;EOF\nhi\nEOF\" failed with exit code 2</summary>\n</task-notification>",
+            None,
+        )
+        .unwrap();
+        assert_eq!(e.call_id.as_deref(), Some("t9"));
+        assert_eq!((e.title, e.text.as_str(), e.is_error), (None, "Background command \"cat <<EOF …\" failed with exit code 2", true));
+    }
+
+    #[test]
+    fn claude_subagent_hand_backs_are_shown() {
+        let path = std::env::temp_dir().join(format!("sp-hand-back-{}.jsonl", std::process::id()));
+        let call = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Agent","input":{"description":"Review commits"}}]}}"#;
+        let origin = r#"{"kind":"peer","name":"reviewer","handback":true,"handbackReportText":"Two findings.","handbackToolUseId":"t1"}"#;
+        let hidden = format!(r#"{{"type":"user","isMeta":true,"origin":{origin},"message":{{"content":"Another Claude session sent a message"}}}}"#);
+        let queued = format!(r#"{{"type":"attachment","attachment":{{"type":"queued_command","commandMode":"prompt","prompt":"<agent-message>","origin":{origin}}}}}"#);
+        std::fs::write(&path, format!("{call}\n{hidden}\n{queued}\n")).unwrap();
+        let parsed = super::claude::parse(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let notices: Vec<_> = parsed.events[1..].iter().map(|e| (e.title.as_deref(), e.text.as_str())).collect();
+        assert_eq!(notices, [(Some("Agent \"Review commits\" finished"), "Two findings."); 2]);
+    }
+
+    #[test]
     fn plain_prompts_are_unchanged() {
         assert_eq!(normalize_prompt("  fix the flaky test  "), "fix the flaky test");
     }

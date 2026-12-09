@@ -114,6 +114,11 @@ fn handle_message(
     if p.entrypoint.is_none() {
         p.entrypoint = str_of(v, "entrypoint").map(str::to_string);
     }
+    // A fork starts with a copy of its source's lines, each marked `forkedFrom`.
+    let copied = v.get("forkedFrom").is_some();
+    if copied && p.parent_id.is_none() {
+        p.parent_id = v.get("forkedFrom").and_then(|f| str_of(f, "sessionId")).map(str::to_string);
+    }
     if let Some(b) = str_of(v, "gitBranch").filter(|b| !b.is_empty() && *b != "HEAD") {
         p.git_branch = Some(b.to_string());
     }
@@ -204,7 +209,8 @@ fn handle_message(
     if let Some(m) = &model {
         p.add_model(m);
     }
-    if let (Some(id), Some(u)) = (str_of(msg, "id"), msg.get("usage")) {
+    // The source session already counted copied lines' usage.
+    if let (Some(id), Some(u), false) = (str_of(msg, "id"), msg.get("usage"), copied) {
         let n = |k: &str| u.get(k).and_then(Value::as_i64).unwrap_or(0);
         usage.insert(
             id.to_string(),

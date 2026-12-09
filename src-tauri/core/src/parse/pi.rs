@@ -138,7 +138,11 @@ fn parse_tree(path: &Path, leaf: Option<&str>, from_split: bool) -> anyhow::Resu
     p.events.drain(..hidden);
     // Token usage counts every model call, including abandoned branches.
     for v in &entries {
-        if let Some(u) = v.get("message").filter(|m| str_of(m, "role") == Some("assistant")).and_then(|m| m.get("usage")) {
+        // Model calls are billed wherever they are recorded: assistant and
+        // tool result messages, `usage` entries, and the summaries pi writes
+        // for compaction and branch changes.
+        let message_usage = v.get("message").and_then(|m| m.get("usage"));
+        for u in [v.get("usage"), message_usage].into_iter().flatten() {
             let n = |k: &str| u.get(k).and_then(Value::as_i64).unwrap_or(0);
             p.tokens.input += n("input") + n("cacheWrite");
             p.tokens.output += n("output");
@@ -413,6 +417,9 @@ fn handle_entry(p: &mut Parsed, v: &Value) {
             p.events.push(Event::new(EventKind::Compaction, ts, text));
         }
         "custom_message" => {
+            if v.get("display").and_then(Value::as_bool) == Some(false) {
+                return;
+            }
             let mut imgs = Vec::new();
             let text = content_text(v.get("content").unwrap_or(&Value::Null), &mut imgs);
             if !text.trim().is_empty() {
@@ -519,11 +526,18 @@ fn handle_entry(p: &mut Parsed, v: &Value) {
                         e.model = model.clone();
                         p.events.push(e);
                     }
-                    if str_of(m, "stopReason") == Some("error") {
-                        let msg = str_of(m, "errorMessage").unwrap_or("Model error");
-                        let mut e = Event::new(EventKind::System, ts, msg);
-                        e.is_error = true;
-                        p.events.push(e);
+                    match str_of(m, "stopReason") {
+                        Some("error") => {
+                            let msg = str_of(m, "errorMessage").unwrap_or("Model error");
+                            let mut e = Event::new(EventKind::System, ts, msg);
+                            e.is_error = true;
+                            p.events.push(e);
+                        }
+                        Some("aborted") => {
+                            let msg = str_of(m, "errorMessage").unwrap_or("Interrupted by user");
+                            p.events.push(Event::new(EventKind::System, ts, msg));
+                        }
+                        _ => {}
                     }
                 }
                 "toolResult" => {

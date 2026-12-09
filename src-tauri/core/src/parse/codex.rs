@@ -111,6 +111,13 @@ pub fn parse(path: &Path) -> anyhow::Result<Parsed> {
                         p.tokens.output = n("output_tokens");
                     }
                 }
+                Some("task_complete") => {
+                    if let Some(message) = payload.get("error").and_then(|e| str_of(e, "message")) {
+                        let mut e = Event::new(EventKind::System, ts, message);
+                        e.is_error = true;
+                        p.events.push(e);
+                    }
+                }
                 Some("turn_aborted") => {
                     p.events.push(Event::new(EventKind::System, ts, "Turn aborted"));
                 }
@@ -299,7 +306,7 @@ fn handle_item(p: &mut Parsed, item: &Value, ts: Option<i64>, model: Option<&str
                 let code = obj.get("metadata").and_then(|m| m.get("exit_code")).and_then(Value::as_i64);
                 e.exit_code = code.filter(|&c| c != 0);
             } else {
-                e.text = content_text(output, &mut e.images);
+                e.text = without_sandbox_notice(&content_text(output, &mut e.images));
                 match super::exit_code(&e.text) {
                     Some(c) => e.exit_code = Some(c).filter(|&c| c != 0),
                     // A code-mode script that threw.
@@ -315,6 +322,24 @@ fn handle_item(p: &mut Parsed, item: &Value, ts: Option<i64>, model: Option<&str
         e.model = model.map(str::to_string);
     }
     p.events.push(e);
+}
+
+const SANDBOX_NOTICE: &str = "Not privileged to set domain environment.\n";
+
+fn strip_sandbox_notice(mut output: &str) -> &str {
+    while let Some(rest) = output.strip_prefix(SANDBOX_NOTICE) {
+        output = rest;
+    }
+    output
+}
+
+/// A shell tool's output is Codex's header, "Output:", then what the command
+/// printed; the desktop app's sandbox puts its notice at the start of that.
+fn without_sandbox_notice(text: &str) -> String {
+    match text.split_once("Output:\n") {
+        Some((header, output)) => format!("{header}Output:\n{}", strip_sandbox_notice(output)),
+        None => text.to_string(),
+    }
 }
 
 /// The prompt that asked for a skill by name ("$skill"). A skill the model
@@ -463,10 +488,7 @@ fn completed_item(item: &Value, ts: Option<i64>) -> Vec<Event> {
                 input["workdir"] = cwd.trim_start_matches("file://").into();
             }
             // The desktop app's sandbox prints this before every command's output.
-            let mut output = str_of(item, "aggregated_output").unwrap_or("");
-            while let Some(rest) = output.strip_prefix("Not privileged to set domain environment.\n") {
-                output = rest;
-            }
+            let output = strip_sandbox_notice(str_of(item, "aggregated_output").unwrap_or(""));
             let mut r = Event::new(EventKind::ToolResult, ts, output);
             match item.get("exit_code").and_then(Value::as_i64) {
                 Some(code) => r.exit_code = Some(code).filter(|&c| c != 0),

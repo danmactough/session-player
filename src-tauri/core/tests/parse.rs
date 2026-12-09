@@ -640,3 +640,81 @@ fn a_codex_review_subagent_is_named_by_its_kind() {
     assert!(row.is_subagent);
     assert_eq!(row.entrypoint.as_deref(), Some("subagent:review"));
 }
+
+fn session_in_temp_dir(test: &str, file_name: &str, log: &str) -> (Row, Vec<String>) {
+    let dir = TempDir::new(test);
+    let path = dir.join(file_name);
+    std::fs::write(&path, log).unwrap();
+    index_one(path.to_str().unwrap())
+}
+
+#[test]
+fn a_pi_turn_the_user_aborted_is_shown() {
+    let log = r#"{"type":"session","version":3,"id":"01a-abort","timestamp":"2026-01-03T10:00:00.000Z","cwd":"/work/pi"}
+{"type":"message","id":"a1","parentId":null,"timestamp":"2026-01-03T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"Run the build"}]}}
+{"type":"message","id":"a2","parentId":"a1","timestamp":"2026-01-03T10:00:02.000Z","message":{"role":"assistant","model":"glm-5","content":[],"stopReason":"aborted","errorMessage":"Operation aborted","usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0}}}
+"#;
+    let (row, events) = session_in_temp_dir("pi-abort", "2026-01-03T10-00-00-000Z_01a-abort.jsonl", log);
+    assert_eq!(events, vec!["user:Run the build", "system:Operation aborted"]);
+    assert_eq!(row.error_count, 0);
+}
+
+#[test]
+fn a_pi_message_marked_not_for_display_is_hidden() {
+    let log = r#"{"type":"session","version":3,"id":"01a-hidden","timestamp":"2026-01-03T10:00:00.000Z","cwd":"/work/pi"}
+{"type":"message","id":"a0","parentId":null,"timestamp":"2026-01-03T10:00:00.500Z","message":{"role":"user","content":[{"type":"text","text":"Start"}]}}
+{"type":"custom_message","id":"a1","parentId":"a0","timestamp":"2026-01-03T10:00:01.000Z","customType":"x","content":"internal note","display":false}
+{"type":"custom_message","id":"a2","parentId":"a1","timestamp":"2026-01-03T10:00:02.000Z","customType":"x","content":"visible note","display":true}
+"#;
+    let (_, events) = session_in_temp_dir("pi-hidden", "2026-01-03T10-00-00-000Z_01a-hidden.jsonl", log);
+    assert_eq!(events, vec!["user:Start", "system:visible note"]);
+}
+
+#[test]
+fn pi_tokens_include_usage_outside_assistant_messages() {
+    let log = r#"{"type":"session","version":3,"id":"01a-usage","timestamp":"2026-01-03T10:00:00.000Z","cwd":"/work/pi"}
+{"type":"message","id":"a1","parentId":null,"timestamp":"2026-01-03T10:00:01.000Z","message":{"role":"assistant","model":"glm-5","content":[{"type":"text","text":"hi"}],"usage":{"input":10,"output":1,"cacheRead":0,"cacheWrite":0}}}
+{"type":"usage","id":"a2","parentId":"a1","timestamp":"2026-01-03T10:00:02.000Z","kind":"cache_warm","provider":"x","model":"glm-5","usage":{"input":20,"output":2,"cacheRead":5,"cacheWrite":0}}
+{"type":"compaction","id":"a3","parentId":"a2","timestamp":"2026-01-03T10:00:03.000Z","summary":"s","firstKeptEntryId":"a1","tokensBefore":99,"usage":{"input":30,"output":3,"cacheRead":0,"cacheWrite":0}}
+{"type":"branch_summary","id":"a4","parentId":"a3","timestamp":"2026-01-03T10:00:04.000Z","fromId":"a1","summary":"b","usage":{"input":40,"output":4,"cacheRead":0,"cacheWrite":0}}
+{"type":"message","id":"a5","parentId":"a4","timestamp":"2026-01-03T10:00:05.000Z","message":{"role":"toolResult","toolCallId":"c","toolName":"agent","content":[{"type":"text","text":"done"}],"isError":false,"usage":{"input":50,"output":5,"cacheRead":0,"cacheWrite":0}}}
+"#;
+    let (row, _) = session_in_temp_dir("pi-usage", "2026-01-03T10-00-00-000Z_01a-usage.jsonl", log);
+    assert_eq!((row.input_tokens, row.output_tokens, row.cache_read_tokens), (150, 15, 5));
+}
+
+#[test]
+fn a_codex_turn_that_failed_is_shown_as_an_error() {
+    let log = r#"{"timestamp":"2026-12-01T10:00:00Z","type":"session_meta","payload":{"id":"fail-1","timestamp":"2026-12-01T10:00:00Z","cwd":"/work/repo","source":"cli"}}
+{"timestamp":"2026-12-01T10:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Summarize the failing tests"}]}}
+{"timestamp":"2026-12-01T10:00:02Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","last_agent_message":null,"error":{"message":"stream disconnected before completion"}}}
+{"timestamp":"2026-12-01T10:00:03Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t2","last_agent_message":"All good","error":null}}
+"#;
+    let (row, events) = session_in_temp_dir("codex-failed-turn", "rollout-2026-12-01T10-00-00-fail-1.jsonl", log);
+    assert_eq!(events, vec!["user:Summarize the failing tests", "system!:stream disconnected before completion"]);
+    assert_eq!(row.error_count, 1);
+}
+
+#[test]
+fn codex_tool_output_drops_the_sandbox_notice() {
+    let log = r#"{"timestamp":"2026-12-01T10:00:00Z","type":"session_meta","payload":{"id":"notice-1","timestamp":"2026-12-01T10:00:00Z","cwd":"/work/repo","source":"cli"}}
+{"timestamp":"2026-12-01T10:00:01Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"c1","arguments":"{\"cmd\":\"ls\"}"}}
+{"timestamp":"2026-12-01T10:00:02Z","type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"Chunk ID: a1\nWall time: 0.1 seconds\nProcess exited with code 0\nOriginal token count: 4\nOutput:\nNot privileged to set domain environment.\nNot privileged to set domain environment.\nREADME.md\n"}}
+"#;
+    let (_, events) = session_in_temp_dir("codex-notice", "rollout-2026-12-01T10-00-00-notice-1.jsonl", log);
+    let result = events.iter().find(|e| e.starts_with("tool_result")).unwrap();
+    assert!(!result.contains("Not privileged"), "{result}");
+    assert!(result.trim_end().ends_with("Output:\nREADME.md"), "{result}");
+}
+
+#[test]
+fn a_claude_fork_points_at_its_source_and_does_not_recount_copied_usage() {
+    let log = r#"{"type":"user","sessionId":"fork-1","forkedFrom":{"sessionId":"source-1","messageUuid":"u1"},"cwd":"/work/repo","timestamp":"2026-12-01T22:50:00Z","message":{"role":"user","content":"Fix the build"}}
+{"type":"assistant","sessionId":"fork-1","forkedFrom":{"sessionId":"source-1","messageUuid":"u2"},"timestamp":"2026-12-01T22:50:01Z","message":{"id":"m1","model":"claude-sonnet-5-5","role":"assistant","content":[{"type":"text","text":"Done"}],"usage":{"input_tokens":100,"output_tokens":10}}}
+{"type":"assistant","sessionId":"fork-1","timestamp":"2026-12-01T22:51:01Z","message":{"id":"m2","model":"claude-sonnet-5-5","role":"assistant","content":[{"type":"text","text":"More"}],"usage":{"input_tokens":7,"output_tokens":3}}}
+"#;
+    let (row, _) = session_in_temp_dir("claude-fork", "fork-1.jsonl", log);
+    assert_eq!(row.parent_id.as_deref(), Some("source-1"));
+    assert!(!row.is_subagent);
+    assert_eq!((row.input_tokens, row.output_tokens), (7, 3));
+}

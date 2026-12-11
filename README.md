@@ -73,7 +73,7 @@ Each session can record its **outcome** (succeeded, partial, failed or unknown),
 
 ### Analyze sessions
 
-Analyze has Claude fill in the outcome, components and annotations for you. Choose **Analyze…** from the **⋯** menu above the session list (`⌘Y`), pick sessions, and click **Analyze**. It needs Claude Code installed.
+Analyze has Claude fill in the outcome, components and annotations for you. Choose **Analyze…** from the **⋯** menu above the session list (`⌘Y`), pick sessions, and click **Analyze**. To analyze one session, right-click it and choose **Analyze**. It needs Claude Code installed.
 
 ### See patterns across sessions
 

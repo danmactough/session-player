@@ -981,24 +981,35 @@ export default function App() {
     [p.hideAnalyzeNotice],
   );
   // `focus` is an edited prompt for this run; without one, the saved prompt is used.
-  const analyzePicked = useCallback(async (focus?: string) => {
-    const rows = pickedRows;
-    if (!rows.length || !(await confirmGenerate(rows.length))) return;
-    let reanalyze = false;
-    const analyzed = rows.filter((s) => notes.get(sessionKey(s))?.analyzed).length;
-    if (analyzed > 0) {
-      const again = "Analyze Again";
-      const changed = "Only If Changed";
-      const choice = await message(
-        `Analyze has already run on ${analyzed === rows.length ? (analyzed === 1 ? "this session" : analyzed === 2 ? "both of these sessions" : `all ${analyzed} of these sessions`) : `${analyzed} of these ${rows.length} sessions`}. Analyze ${analyzed === 1 ? "it" : "them"} again, or only if ${analyzed === 1 ? "its transcript has" : "a transcript has"} changed since? Analyze replaces the outcome and components, even ones you wrote; annotations people wrote or edited are kept.`,
-        { title: "Analyze sessions again?", kind: "info", buttons: { yes: again, no: changed, cancel: "Cancel" } },
-      );
-      if (choice !== again && choice !== changed) return;
-      reanalyze = choice === again;
-    }
-    queue.enqueue(rows, reanalyze, focus ?? p.analyzePrompt ?? undefined);
-    stopChoosing();
-  }, [pickedRows, confirmGenerate, queue, notes, stopChoosing, p.analyzePrompt]);
+  // Resolves true once the sessions are queued; false when the user declined.
+  const analyzeSessions = useCallback(
+    async (rows: SessionRow[], { focus }: { focus?: string } = {}) => {
+      if (!rows.length || !(await confirmGenerate(rows.length))) return false;
+      let reanalyze = false;
+      const analyzed = rows.filter((s) => notes.get(sessionKey(s))?.analyzed).length;
+      if (analyzed > 0) {
+        const again = "Analyze Again";
+        const changed = "Only If Changed";
+        const choice = await message(
+          `Analyze has already run on ${analyzed === rows.length ? (analyzed === 1 ? "this session" : analyzed === 2 ? "both of these sessions" : `all ${analyzed} of these sessions`) : `${analyzed} of these ${rows.length} sessions`}. Analyze ${analyzed === 1 ? "it" : "them"} again, or only if ${analyzed === 1 ? "its transcript has" : "a transcript has"} changed since? Analyze replaces the outcome and components, even ones you wrote; annotations people wrote or edited are kept.`,
+          { title: "Analyze sessions again?", kind: "info", buttons: { yes: again, no: changed, cancel: "Cancel" } },
+        );
+        if (choice !== again && choice !== changed) return false;
+        reanalyze = choice === again;
+      }
+      queue.enqueue(rows, reanalyze, focus ?? p.analyzePrompt ?? undefined);
+      return true;
+    },
+    [confirmGenerate, queue, notes, p.analyzePrompt],
+  );
+  const analyzePicked = useCallback(
+    async (focus?: string) => {
+      if (await analyzeSessions(pickedRows, { focus })) stopChoosing();
+    },
+    [analyzeSessions, pickedRows, stopChoosing],
+  );
+  // Analyze in a session's context menu runs on that session alone, whatever is picked.
+  const analyzeOne = useCallback((s: SessionRow) => void analyzeSessions([s]), [analyzeSessions]);
 
   // Getting insights analyzes the chosen sessions that need it first (all of
   // them when re-analyzing is ticked), waits for that to finish, then writes
@@ -1475,6 +1486,7 @@ export default function App() {
                 hasCustomName={(s) => !!sessionNames[sessionKey(s)]}
                 onRename={(s) => { setNameDraft(s.title); setRenaming(s); }}
                 onRestore={(s) => void saveSessionName(s, null)}
+                onAnalyze={canAnalyze ? analyzeOne : undefined}
                 hits={hits}
                 showProject={!(scoped && p.projects.length === 1)}
                 notes={notes}

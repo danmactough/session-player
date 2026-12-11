@@ -30,6 +30,8 @@ interface Props {
   hasCustomName: (s: SessionRow) => boolean;
   onRename: (s: SessionRow) => void;
   onRestore: (s: SessionRow) => void;
+  /** Analyzes this one session now, without choosing sessions first. Absent where Analyze doesn't run, as in Insights. */
+  onAnalyze?: (s: SessionRow) => void;
   hits: Map<string, SearchHit> | null;
   showProject: boolean;
   notes: Map<string, NoteSummary>;
@@ -50,7 +52,7 @@ interface Props {
 
 const itemKey = (it: Item) => (it.kind === "head" ? `head:${it.label}` : it.row.s.path);
 
-export function SessionList({ rows, selected, picked, onSelect, onToggle, hasCustomName, onRename, onRestore, hits, showProject, notes, isHidden, onHide, onUnhide, groupByDay, resetKey, memo, onBlankClick }: Props) {
+export function SessionList({ rows, selected, picked, onSelect, onToggle, hasCustomName, onRename, onRestore, onAnalyze, hits, showProject, notes, isHidden, onHide, onUnhide, groupByDay, resetKey, memo, onBlankClick }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   // The row right-clicked, and where, until its menu closes.
   const [menu, setMenu] = useState<{ s: SessionRow; x: number; y: number } | null>(null);
@@ -192,6 +194,9 @@ export function SessionList({ rows, selected, picked, onSelect, onToggle, hasCus
           y={menu.y}
           label="Session actions"
           items={[
+            ...(onAnalyze
+              ? [{ label: "Analyze", title: "Analyze this session now, without choosing sessions first", choose: () => onAnalyze(menu.s) }]
+              : []),
             // A pi branch has no name of its own: its label stays.
             ...(menu.s.branch_of
               ? []

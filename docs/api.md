@@ -165,6 +165,7 @@ type Job = {
 | `suggested_roots` | `{}` | `string[]`: agent session folders under the server's home that exist and aren't added |
 | `add_root` | `{ path }` | `{ path, exists, sessions }` |
 | `remove_root` | `{ path }` | `null` |
+| `move_project` | `{ source, target }` | `null`: the source project's sessions are listed under `target`, and sessions indexed later from its folder too |
 | `reindex` | `{ full?: bool }` | job id (string) |
 | `library_errors` | `{}` | `[{ path, error }]`: files that failed to index |
 

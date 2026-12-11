@@ -31,6 +31,7 @@ import { ShortcutsSheet } from "./components/ShortcutsSheet";
 import { ExportSheet } from "./components/ExportSheet";
 import { ImportSheet, type ImportState } from "./components/ImportSheet";
 import { Menu } from "./components/Menu";
+import { MoveProjectSheet } from "./components/MoveProjectSheet";
 import { applyTheme, storedTheme, type Theme } from "./lib/theme";
 import { ProjectNav, type ProjectSummary } from "./components/ProjectNav";
 import { UpdateBanner } from "./components/UpdateBanner";
@@ -235,6 +236,8 @@ export default function App() {
   const [sessionNames, setSessionNames] = useState<Record<string, string>>({});
   const [renaming, setRenaming] = useState<SessionRow | null>(null);
   const [nameDraft, setNameDraft] = useState("");
+  /** The project whose "Move to project" picker is open. */
+  const [moving, setMoving] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<Prefs | null>(null);
   const view: View = prefs?.view ?? "transcripts";
   const [query, setQuery] = usePerView(view, () => "");
@@ -291,7 +294,7 @@ export default function App() {
   useEffect(() => {
     api.defaultPrompts().then(setBuiltInPrompts, () => {});
   }, []);
-  const overlay = sheet || help || !!exporting || !!importing || !!noticeAsk || !!promptFor || !!renaming;
+  const overlay = sheet || help || !!exporting || !!importing || !!noticeAsk || !!promptFor || !!renaming || !!moving;
   const [version, setVersion] = useState(0);
   const [projectFilter, setProjectFilter] = usePerView(view, () => "");
   const projectFilterRef = useRef<HTMLInputElement>(null);
@@ -373,8 +376,8 @@ export default function App() {
       onServerEvent("index-done", (s) => {
         setProgress(null);
         setStats(s);
-        showNotice(`Indexed · ${s.elapsed_ms} ms`, NOTICE_MS);
-        // scanned === 0 is the synthetic event sent after a folder is removed.
+        // scanned === 0 is the synthetic event sent after a folder is removed or a project moved, not a pass.
+        if (s.scanned > 0) showNotice(`Indexed · ${s.elapsed_ms} ms`, NOTICE_MS);
         if (s.updated || s.removed || s.scanned === 0) reload();
       }),
       onMenuEvent("import-session", chooseBundle),
@@ -550,6 +553,24 @@ export default function App() {
   const unhideProject = useCallback(
     (project: string) => update({ hiddenProjects: p.hiddenProjects.filter((x) => x !== project) }),
     [update, p.hiddenProjects],
+  );
+  const moveProject = useCallback(
+    async (source: string, target: string) => {
+      try {
+        await api.moveProject(source, target);
+      } catch (e) {
+        showNotice(`Couldn't move ${basename(source)} into ${basename(target)}: ${e}`, 8000);
+        return;
+      }
+      // The source is no longer a project, so its saved place, hidden state and selection move to the target.
+      update({
+        hiddenProjects: p.hiddenProjects.filter((x) => x !== source),
+        projectOrder: p.projectOrder.filter((x) => x !== source),
+        projects: p.projects.includes(source) ? [...new Set(p.projects.map((x) => (x === source ? target : x)))] : p.projects,
+      });
+      setMoving(null);
+    },
+    [update, p.hiddenProjects, p.projectOrder, p.projects, showNotice],
   );
   const hideSession = useCallback(
     (path: string) => update({ hiddenSessions: [...p.hiddenSessions.filter((x) => x !== path), path] }),
@@ -1309,6 +1330,7 @@ export default function App() {
             selected={p.projects}
             onSelect={(projects) => update({ projects })}
             onHide={hideProject}
+            onMove={setMoving}
             // Dragging a filtered subset would leave the other projects' places ambiguous.
             onReorder={projectFilter.trim() ? undefined : reorderProjects}
             resetKey={projectListKey}
@@ -1597,6 +1619,13 @@ export default function App() {
       </main>
 
       {help && <ShortcutsSheet onClose={() => setHelp(false)} />}
+      {moving && (
+        <MoveProjectSheet
+          projects={projects.filter((x) => x.project !== moving)}
+          onMove={(target) => void moveProject(moving, target)}
+          onClose={() => setMoving(null)}
+        />
+      )}
       {renaming && (
         <div className="sheet-backdrop" onClick={() => setRenaming(null)}>
           <form className="sheet rename-sheet" role="dialog" aria-modal="true" aria-labelledby="rename-title" onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); if (nameDraft.trim()) void saveSessionName(renaming, nameDraft.trim()); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setRenaming(null); } }}>

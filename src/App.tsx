@@ -35,7 +35,7 @@ import { applyTheme, storedTheme, type Theme } from "./lib/theme";
 import { ProjectNav, type ProjectSummary } from "./components/ProjectNav";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { useUpdater } from "./lib/useUpdater";
-import { ancestors, branchChildren, branchRows, branchSourcePath, buildTree, type ListRow } from "./lib/tree";
+import { ancestors, branchChildren, branchRows, branchSourcePath, buildTree, hiddenRows, type ListRow } from "./lib/tree";
 
 const ALL_SOURCES: Source[] = ["claude", "codex", "pi"];
 const NO_PICKS = new Set<string>();
@@ -105,11 +105,15 @@ interface Prefs {
   showSub: boolean;
   /** Show sessions run by a script or app through `claude -p` or the Agent SDK, which `claude --resume` doesn't list. */
   showScripted: boolean;
+  /** Show sessions hidden with Hide in their menu. */
+  showHidden: boolean;
   errorsOnly: boolean;
   selected: string | null;
   projectSort: ProjectSort;
   projectOrder: string[];
   hiddenProjects: string[];
+  /** Sessions hidden with Hide in their row's menu, by path. A session's subagents, forks and branches are hidden with it. */
+  hiddenSessions: string[];
   /** Count shell commands that exited with a failing status as errors. */
   countExits: boolean;
   theme: Theme;
@@ -197,11 +201,13 @@ const DEFAULT_PREFS: Prefs = {
   sources: ALL_SOURCES,
   showSub: false,
   showScripted: false,
+  showHidden: false,
   errorsOnly: false,
   selected: null,
   projectSort: "recent",
   projectOrder: [],
   hiddenProjects: [],
+  hiddenSessions: [],
   countExits: false,
   theme: storedTheme(),
   openWith: {},
@@ -462,6 +468,14 @@ export default function App() {
   };
 
   const hiddenSet = useMemo(() => new Set(p.hiddenProjects), [p.hiddenProjects]);
+  // Every openable row: real sessions plus one per pi branch.
+  const allRows = useMemo(() => (sessions ?? []).flatMap((s) => [s, ...branchRows(s)]), [sessions]);
+  const byPath = useMemo(() => new Map(allRows.map((s) => [s.path, s])), [allRows]);
+  // A session hidden with Hide, or with a session above it in the tree that was hidden.
+  const isHidden = useMemo(() => {
+    const hidden = hiddenRows(new Set(p.hiddenSessions), sessions ?? []);
+    return (s: SessionRow) => hidden.has(s.path);
+  }, [p.hiddenSessions, sessions]);
 
   // Choices within a filter are alternatives; the filters all apply.
   const passesNoteFilter = useCallback(
@@ -476,8 +490,8 @@ export default function App() {
   );
 
   const isShown = useCallback(
-    (s: SessionRow) => (p.showSub || !s.is_subagent) && (p.showScripted || !isScripted(s)),
-    [p.showSub, p.showScripted],
+    (s: SessionRow) => (!isHidden(s) || p.showHidden) && (p.showSub || !s.is_subagent) && (p.showScripted || !isScripted(s)),
+    [isHidden, p.showHidden, p.showSub, p.showScripted],
   );
 
   const base = useMemo(
@@ -536,6 +550,18 @@ export default function App() {
   const unhideProject = useCallback(
     (project: string) => update({ hiddenProjects: p.hiddenProjects.filter((x) => x !== project) }),
     [update, p.hiddenProjects],
+  );
+  const hideSession = useCallback(
+    (path: string) => update({ hiddenSessions: [...p.hiddenSessions.filter((x) => x !== path), path] }),
+    [update, p.hiddenSessions],
+  );
+  // A row can be hidden with a session above it, so unhiding it unhides those too.
+  const unhideSession = useCallback(
+    (path: string) => {
+      const gone = new Set([path, ...ancestors(path, allRows)]);
+      update({ hiddenSessions: p.hiddenSessions.filter((x) => !gone.has(x)) });
+    },
+    [update, p.hiddenSessions, allRows],
   );
   const reorderProjects = useCallback(
     (order: string[]) => {
@@ -643,9 +669,6 @@ export default function App() {
     [list, searching, expanded],
   );
 
-  // Every openable row: real sessions plus one per pi branch.
-  const allRows = useMemo(() => (sessions ?? []).flatMap((s) => [s, ...branchRows(s)]), [sessions]);
-  const byPath = useMemo(() => new Map(allRows.map((s) => [s.path, s])), [allRows]);
   // The transcript always shows the Transcripts view's session, even while another view covers it.
   const sessionSelected = stored.lists.transcripts.selected;
   const selected = sessionSelected ? byPath.get(sessionSelected) : undefined;
@@ -750,7 +773,14 @@ export default function App() {
     pickAnchor.current = null;
     setPicked(new Set());
   }, [setPicked]);
-  const pickedRows = useMemo(() => [...picked].map((path) => byPath.get(path)).filter((s): s is SessionRow => !!s), [picked, byPath]);
+  // A picked session hidden since is left out, as a deleted one is.
+  const pickedRows = useMemo(
+    () =>
+      [...picked]
+        .map((path) => byPath.get(path))
+        .filter((s): s is SessionRow => !!s && (!isHidden(s) || p.showHidden)),
+    [picked, byPath, isHidden, p.showHidden],
+  );
   const queue = useAnalyzeQueue();
   // A finished queue stays in the notice tray, saying how it went, until it's
   // cleared, so each session's result can still be read.
@@ -894,20 +924,29 @@ export default function App() {
   const hiddenKinds = useMemo(() => {
     const c = { subagents: 0, scripted: 0 };
     for (const s of sessions ?? []) {
-      if (hiddenSet.has(s.project) || !p.sources.includes(s.source)) continue;
+      if (hiddenSet.has(s.project) || !p.sources.includes(s.source) || isHidden(s)) continue;
       if (s.is_subagent) c.subagents++;
       if (isScripted(s)) c.scripted++;
     }
     return c;
-  }, [sessions, hiddenSet, p.sources]);
+  }, [sessions, hiddenSet, p.sources, isHidden]);
+
+  // Hidden sessions the other list filters would keep, for the count beside "Hidden".
+  const hiddenCount = useMemo(
+    () =>
+      (sessions ?? []).filter(
+        (s) => isHidden(s) && !hiddenSet.has(s.project) && p.sources.includes(s.source) && (p.showSub || !s.is_subagent) && (p.showScripted || !isScripted(s)),
+      ).length,
+    [sessions, isHidden, hiddenSet, p.sources, p.showSub, p.showScripted],
+  );
 
   // Sessions the errors filter would keep, under every other filter.
   const errorSessions = useMemo(
     () =>
       (sessions ?? []).filter(
-        (s) => s.error_count > 0 && !hiddenSet.has(s.project) && p.sources.includes(s.source) && isShown(s),
+        (s) => s.error_count > 0 && !hiddenSet.has(s.project) && p.sources.includes(s.source) && !isHidden(s) && isShown(s),
       ).length,
-    [sessions, hiddenSet, p.sources, isShown],
+    [sessions, hiddenSet, p.sources, isHidden, isShown],
   );
 
   // Only kinds some session has are offered (and any still chosen, so they can be cleared).
@@ -926,13 +965,13 @@ export default function App() {
   const projectListKey = useMemo(
     () => ({}),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [filterText, p.sources, p.errorsOnly, p.showSub, p.showScripted, p.countExits, p.projectSort, p.outcomeFilter, p.kindFilter, p.analyzedFilter],
+    [filterText, p.sources, p.errorsOnly, p.showSub, p.showScripted, p.showHidden, p.countExits, p.projectSort, p.outcomeFilter, p.kindFilter, p.analyzedFilter],
   );
   // Search results are ranked, so new full-text hits re-rank them from the top too.
   const sessionListKey = useMemo(
     () => ({}),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [p.projects, filterText, p.sources, p.errorsOnly, p.showSub, p.showScripted, p.countExits, p.sort, query, searchAll, hits, p.outcomeFilter, p.kindFilter, p.analyzedFilter],
+    [p.projects, filterText, p.sources, p.errorsOnly, p.showSub, p.showScripted, p.showHidden, p.countExits, p.sort, query, searchAll, hits, p.outcomeFilter, p.kindFilter, p.analyzedFilter],
   );
 
   const empty = sessions !== null && sessions.length === 0;
@@ -1138,7 +1177,7 @@ export default function App() {
                 </button>
               )}
             </div>
-            {building && picked.size > 0 && <div className="build-count">{picked.size} selected</div>}
+            {building && pickedRows.length > 0 && <div className="build-count">{pickedRows.length} selected</div>}
             </div>
             <div className="rail-section">
               <span>Reports</span>
@@ -1353,8 +1392,16 @@ export default function App() {
                           value: p.showScripted ? ["on"] : [],
                           onChange: (v: string[]) => update({ showScripted: v.length > 0 }),
                         },
+                        {
+                          key: "hidden",
+                          label: "Hidden",
+                          inline: true,
+                          options: [{ key: "on", label: "Hidden", hint: hiddenCount }],
+                          value: p.showHidden ? ["on"] : [],
+                          onChange: (v: string[]) => update({ showHidden: v.length > 0 }),
+                        },
                       ]}
-                      onClearAll={() => update({ analyzedFilter: [], outcomeFilter: [], kindFilter: [], showSub: false, showScripted: false })}
+                      onClearAll={() => update({ analyzedFilter: [], outcomeFilter: [], kindFilter: [], showSub: false, showScripted: false, showHidden: false })}
                     />
                   </div>
                   <div className="mid-list-tools">
@@ -1431,6 +1478,9 @@ export default function App() {
                 hits={hits}
                 showProject={!(scoped && p.projects.length === 1)}
                 notes={notes}
+                isHidden={isHidden}
+                onHide={hideSession}
+                onUnhide={unhideSession}
                 groupByDay={!query && (p.sort === "recent" || p.sort === "oldest")}
                 resetKey={sessionListKey}
               />

@@ -51,6 +51,8 @@ Session Player finds sessions in the usual folders for Claude Code, Codex and pi
 
 The **Projects** column narrows the list by project; `⌘`-click to choose several. Its **Filter** menu narrows by agent, or with **Only with errors** keeps sessions that hit an error. Subagents, forks and pi branches are grouped under the session they came from. Right-click a session to rename it or restore its original name. Names are saved in Session Player on the server and do not change the agent’s log.
 
+To hide a session, right-click it and choose **Hide**; its subagents and branches go with it. Tick **Hidden** in the session list's **Filter** menu to list hidden sessions again, marked **hidden**, then right-click one and choose **Unhide** to keep it. A project is hidden the same way from the **Projects** column, and hidden projects are listed in **Settings**, each with an **Unhide** button.
+
 ### Search
 
 Press `⌘K` to search titles, prompts, replies, tool calls and your notes.
@@ -373,9 +375,9 @@ When none exist, the label comes from the first prompt that has at least three w
 
 #### Session list
 
-The session list's Filter menu has Subagents and Non-interactive checkboxes. Both are off, so those sessions are left out of the lists, counts and search until you tick them. A non-interactive session is one the agent's own resume list leaves out: a Claude Code session started by `claude -p` or the Agent SDK, such as an app asking Claude to name a chat, or a Codex session started by `codex exec`, the Codex SDK, Codex's MCP server or an app other than ChatGPT and Atlas. pi doesn't record how a session was started, so pi sessions are never counted as non-interactive.
+The session list's Filter menu has Subagents, Non-interactive and Hidden checkboxes. All three are off, so those sessions are left out of the lists, counts and search until you tick them. A non-interactive session is one the agent's own resume list leaves out: a Claude Code session started by `claude -p` or the Agent SDK, such as an app asking Claude to name a chat, or a Codex session started by `codex exec`, the Codex SDK, Codex's MCP server or an app other than ChatGPT and Atlas. pi doesn't record how a session was started, so pi sessions are never counted as non-interactive.
 
-Changing what a list shows (project, project filter, agent and error filters, sort, search) starts it at the top. Changes that happen under you (expanding a session, new sessions arriving, hiding or dragging a project) keep the top-most visible row in place and reflow the rest around it.
+Changing what a list shows (project, project filter, agent and error filters, sort, search) starts it at the top. Changes that happen under you (expanding a session, new sessions arriving, hiding a session or a project, dragging a project) keep the top-most visible row in place and reflow the rest around it.
 
 #### Transcripts
 

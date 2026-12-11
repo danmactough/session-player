@@ -3664,3 +3664,12 @@ button.report-row:hover {
 .context-menu { position: fixed; z-index: 100; min-width: 176px; }
 .context-menu li:hover, .context-menu li:focus { background: var(--hover); color: var(--ink); outline: none; }
 .rename-sheet input { width: 100%; margin: 12px 0 18px; padding: 8px; color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: 5px; }
+.move-project { width: 480px; }
+.move-project input { width: 100%; margin: 14px 0 0; padding: 8px; color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: 5px; }
+/* The projects to move into: compact rows, one chosen. */
+.pick-list { max-height: 340px; overflow-y: auto; margin-top: 10px; }
+.pick-list li { padding: 7px 10px; border-bottom: none; border-radius: 5px; cursor: pointer; }
+.pick-list li:hover, .pick-list li.chosen { background: var(--hover); }
+.pick-list li.chosen .root-path { color: var(--ink); }
+.pick-list .root-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-list li > div { flex: 1; min-width: 0; }

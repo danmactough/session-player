@@ -10,6 +10,7 @@ mod import;
 mod jobs;
 mod models;
 mod notes;
+mod projects;
 mod report_ops;
 mod roots;
 mod sessions;
@@ -33,6 +34,7 @@ pub use generate_job::*;
 pub use import::*;
 pub use models::*;
 pub use notes::*;
+pub use projects::*;
 pub use report_ops::*;
 pub use roots::*;
 pub use sessions::*;
@@ -514,6 +516,7 @@ operations! {
         SUGGESTED_ROOTS = "suggested_roots" (SuggestedRootsRequest => Vec<String>) { body: Json, inline: false, access: Authenticated } => roots::suggested_roots;
         ADD_ROOT = "add_root" (AddRootRequest => RootInfo) { body: Json, inline: false, access: LocalOnly } => roots::add_root;
         REMOVE_ROOT = "remove_root" (RemoveRootRequest => ()) { body: Json, inline: false, access: LocalOnly } => roots::remove_root;
+        MOVE_PROJECT = "move_project" (MoveProjectRequest => ()) { body: Json, inline: false, access: Authenticated } => projects::move_project;
 
         SEARCH = "search" (SearchRequest => Vec<index::SearchHit>) { body: Json, inline: false, access: Authenticated } => sessions::search;
         LOAD_SESSION = "load_session" (LoadSessionRequest => Vec<Event>) { body: Json, inline: false, access: Authenticated } => sessions::load_session;

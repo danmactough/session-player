@@ -18,6 +18,8 @@ interface Props {
   selected: string[];
   onSelect: (projects: string[]) => void;
   onHide: (project: string) => void;
+  /** Opens the picker of projects to move this one into. */
+  onMove: (project: string) => void;
   /** A new identity means the list was filtered or re-sorted: scroll to the top. */
   resetKey: unknown;
   /** Called with the full new order after a drag; omit to disable dragging. */
@@ -31,7 +33,7 @@ const SOURCES: Source[] = ["claude", "codex", "pi"];
 // Pointer travel before a press becomes a drag, so clicks still select.
 const DRAG_THRESHOLD = 4;
 
-export function ProjectNav({ projects, total, selected, onSelect, onHide, onReorder, resetKey, initialScroll, onScrollTop }: Props) {
+export function ProjectNav({ projects, total, selected, onSelect, onHide, onMove, onReorder, resetKey, initialScroll, onScrollTop }: Props) {
   const navRef = useRef<HTMLElement>(null);
   const [drag, setDrag] = useState<{ project: string; index: number } | null>(null);
   // The project right-clicked, and where, until its menu closes.
@@ -211,7 +213,10 @@ export function ProjectNav({ projects, total, selected, onSelect, onHide, onReor
           x={menu.x}
           y={menu.y}
           label="Project actions"
-          items={[{ label: "Hide", title: "Hide this project and its sessions (unhide in Settings)", choose: () => onHide(menu.project) }]}
+          items={[
+            { label: "Move to project", title: "Merge this project into another one", choose: () => onMove(menu.project) },
+            { label: "Hide", title: "Hide this project and its sessions (unhide in Settings)", choose: () => onHide(menu.project) },
+          ]}
           onClose={() => setMenu(null)}
         />
       )}

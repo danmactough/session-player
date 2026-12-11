@@ -23,6 +23,7 @@ pub fn open(db_path: &Path) -> anyhow::Result<Connection> {
          PRAGMA synchronous=NORMAL;
          CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS roots (path TEXT PRIMARY KEY, added_at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS project_moves (source TEXT PRIMARY KEY, target TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS files (
             path TEXT PRIMARY KEY, root TEXT NOT NULL, mtime INTEGER NOT NULL,
             size INTEGER NOT NULL, source TEXT, error TEXT);
@@ -370,6 +371,7 @@ pub fn run(
     // the rollout, so re-apply them on every pass.
     apply_codex_titles(conn)?;
     regroup_deleted_worktrees(conn)?;
+    apply_project_moves(conn)?;
 
     stats.elapsed_ms = started.elapsed().as_millis();
     Ok(stats)
@@ -665,6 +667,33 @@ fn regroup_deleted_worktrees(conn: &Connection) -> anyhow::Result<()> {
         if let Some(Some(target)) = target {
             conn.execute("UPDATE sessions SET project=?1 WHERE project=?2", params![target, project])?;
         }
+    }
+    Ok(())
+}
+
+/// Moves a project's sessions under another project, and keeps the move as a
+/// rule so the sessions stay there and new ones follow: every index pass
+/// derives each session's project from its folder again. A project already
+/// moved into `source` ends up in `target` too, so each rule points at a
+/// project that still exists.
+pub fn move_project(conn: &mut Connection, source: &str, target: &str) -> anyhow::Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute("UPDATE project_moves SET target=?1 WHERE target=?2", params![target, source])?;
+    tx.execute("INSERT OR REPLACE INTO project_moves(source, target) VALUES(?1, ?2)", params![source, target])?;
+    tx.execute("UPDATE sessions SET project=?1 WHERE project=?2", params![target, source])?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Lists sessions moved into another project under that project, after the
+/// pass has derived their projects from their folders again.
+fn apply_project_moves(conn: &Connection) -> anyhow::Result<()> {
+    let moves: Vec<(String, String)> = conn
+        .prepare("SELECT source, target FROM project_moves")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (source, target) in moves {
+        conn.execute("UPDATE sessions SET project=?1 WHERE project=?2", params![target, source])?;
     }
     Ok(())
 }

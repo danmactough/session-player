@@ -95,6 +95,8 @@ export const api = {
   suggestedRoots: () => call<string[]>("suggested_roots"),
   addRoot: (path: string) => call<RootInfo>("add_root", { path }),
   removeRoot: (path: string) => call<void>("remove_root", { path }),
+  /** Lists the source project's sessions under the target from then on, sessions indexed later included. */
+  moveProject: (source: string, target: string) => call<void>("move_project", { source, target }),
   /** Resolves to the index job's id; progress arrives as index-* events. */
   reindex: (full: boolean) => call<string>("reindex", { full }),
   log: (level: "info" | "error", message: string) => call<void>("log_frontend", { level, message }).catch(() => {}),

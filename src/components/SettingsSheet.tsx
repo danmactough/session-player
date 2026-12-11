@@ -283,7 +283,7 @@ export function SettingsSheet({
               </button>
             </li>
           ))}
-          {hidden.length === 0 && <li className="none">None. Hover a project in the sidebar and click Hide.</li>}
+          {hidden.length === 0 && <li className="none">None. Right-click a project in the sidebar and choose Hide.</li>}
         </ul>
 
         {isApp && (

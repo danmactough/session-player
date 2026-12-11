@@ -117,6 +117,33 @@ export function buildTree(sessions: SessionRow[], expanded: Set<string>): ListRo
   return out;
 }
 
+/**
+ * The rows hidden by Hide: those whose paths are in `hidden`, and the rows
+ * under them in the tree, since hiding a session takes its subagents, forks
+ * and branches with it. Includes one path per pi branch.
+ */
+export function hiddenRows(hidden: Set<string>, sessions: SessionRow[]): Set<string> {
+  const all = sessions.flatMap((s) => [s, ...branchRows(s)]);
+  const byPath = new Map(all.map((s) => [s.path, s]));
+  const byId = new Map(all.map((s) => [idKey(s), s]));
+  const above = new Map<string, string>();
+  for (const s of all) {
+    const up = s.branch_of ? byPath.get(branchSourcePath(s)!)?.path : s.parent_id ? byId.get(parentKey(s)!)?.path : undefined;
+    if (up && up !== s.path) above.set(s.path, up);
+  }
+  const out = new Set(hidden);
+  for (const s of all) {
+    if (out.has(s.path)) continue;
+    for (let up = above.get(s.path); up; up = above.get(up)) {
+      if (out.has(up)) {
+        out.add(s.path);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
 /** Paths of the sessions above `path` in the tree, nearest first. */
 export function ancestors(path: string, all: SessionRow[]): string[] {
   const byPath = new Map(all.map((s) => [s.path, s]));

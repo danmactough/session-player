@@ -1,10 +1,11 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
 import type { SearchHit, NoteSummary, SessionRow } from "../types";
 import { OUTCOME_LABEL, sessionKey } from "../lib/notes";
 import type { ListRow } from "../lib/tree";
 import { basename, compact, dayBucket, relTime } from "../lib/format";
 import { BranchIcon } from "./BranchIcon";
+import { ContextMenu } from "./ContextMenu";
 
 type Item = { kind: "head"; label: string } | { kind: "row"; row: ListRow };
 
@@ -32,6 +33,10 @@ interface Props {
   hits: Map<string, SearchHit> | null;
   showProject: boolean;
   notes: Map<string, NoteSummary>;
+  /** Whether each row is hidden with Hide, or with a session above it in the tree that was. */
+  isHidden: (s: SessionRow) => boolean;
+  onHide: (path: string) => void;
+  onUnhide: (path: string) => void;
   groupByDay: boolean;
   /** A new identity means the user asked for a different list (filters, sort,
    * project, search), which starts at the top instead of keeping its place. */
@@ -45,18 +50,11 @@ interface Props {
 
 const itemKey = (it: Item) => (it.kind === "head" ? `head:${it.label}` : it.row.s.path);
 
-export function SessionList({ rows, selected, picked, onSelect, onToggle, hasCustomName, onRename, onRestore, hits, showProject, notes, groupByDay, resetKey, memo, onBlankClick }: Props) {
+export function SessionList({ rows, selected, picked, onSelect, onToggle, hasCustomName, onRename, onRestore, hits, showProject, notes, isHidden, onHide, onUnhide, groupByDay, resetKey, memo, onBlankClick }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  // The row right-clicked, and where, until its menu closes.
   const [menu, setMenu] = useState<{ s: SessionRow; x: number; y: number } | null>(null);
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(null);
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
-    window.addEventListener("click", close);
-    window.addEventListener("scroll", close, true);
-    window.addEventListener("keydown", key, true);
-    return () => { window.removeEventListener("click", close); window.removeEventListener("scroll", close, true); window.removeEventListener("keydown", key, true); };
-  }, [menu]);
+  const closeMenu = useCallback(() => setMenu(null), []);
   const items = useMemo<Item[]>(() => {
     if (!groupByDay) return rows.map((row) => ({ kind: "row", row }));
     const out: Item[] = [];
@@ -176,7 +174,8 @@ export function SessionList({ rows, selected, picked, onSelect, onToggle, hasCus
                   picked={picked.has(it.row.s.path)}
                   onSelect={onSelect}
                   onToggle={onToggle}
-                  onContext={(s, x, y) => setMenu({ s, x: Math.min(x, window.innerWidth - 180), y: Math.min(y, window.innerHeight - 80) })}
+                  onContext={(s, x, y) => setMenu({ s, x, y })}
+                  hidden={isHidden(it.row.s)}
                   hit={hits?.get(it.row.s.path)}
                   showProject={showProject}
                   // A pi branch shares its session's notes; its own label stays.
@@ -187,10 +186,30 @@ export function SessionList({ rows, selected, picked, onSelect, onToggle, hasCus
           );
         })}
       </div>
-      {menu && <ul className="menu-list session-context-menu" role="menu" aria-label="Session actions" style={{ left: menu.x, top: menu.y }}>
-        <li role="menuitem" tabIndex={0} onClick={() => onRename(menu.s)} onKeyDown={(e) => { if (e.key === "Enter") { onRename(menu.s); setMenu(null); } }}>Rename…</li>
-        {hasCustomName(menu.s) && <li role="menuitem" tabIndex={0} onClick={() => onRestore(menu.s)} onKeyDown={(e) => { if (e.key === "Enter") { onRestore(menu.s); setMenu(null); } }}>Restore original name</li>}
-      </ul>}
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          label="Session actions"
+          items={[
+            // A pi branch has no name of its own: its label stays.
+            ...(menu.s.branch_of
+              ? []
+              : [
+                  { label: "Rename…", choose: () => onRename(menu.s) },
+                  ...(hasCustomName(menu.s) ? [{ label: "Restore original name", choose: () => onRestore(menu.s) }] : []),
+                ]),
+            isHidden(menu.s)
+              ? { label: "Unhide", title: "Show this session in the lists again", choose: () => onUnhide(menu.s.path) }
+              : {
+                  label: "Hide",
+                  title: `Hide this session${rows.find((r) => r.s.path === menu.s.path)?.childCount ? " and the sessions grouped under it" : ""} (show it again with the Hidden filter)`,
+                  choose: () => onHide(menu.s.path),
+                },
+          ]}
+          onClose={closeMenu}
+        />
+      )}
     </div>
   );
 }
@@ -202,12 +221,14 @@ const Row = memo(function Row({
   onSelect,
   onToggle,
   onContext,
+  hidden,
   hit,
   showProject,
   note,
 }: {
   row: ListRow;
   note?: NoteSummary;
+  hidden: boolean;
   active: boolean;
   picked: boolean;
   onSelect: (p: string, how: ClickHow) => void;
@@ -227,7 +248,10 @@ const Row = memo(function Row({
       // Keeps ⇧-click from selecting the text between the rows.
       onMouseDown={(e) => e.shiftKey && e.preventDefault()}
       onClick={(e) => onSelect(s.path, { toggle: e.metaKey || e.ctrlKey, range: e.shiftKey })}
-      onContextMenu={(e) => { if (!s.branch_of) { e.preventDefault(); onContext(s, e.clientX, e.clientY); } }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onContext(s, e.clientX, e.clientY);
+      }}
     >
       <div className="srow-title">
         {kind === "branch" ? <BranchIcon className="branch-glyph" /> : <span className={`sdot src-${s.source}`} title={s.source} />}
@@ -256,6 +280,7 @@ const Row = memo(function Row({
         )}
         {!depth && s.is_subagent && <span className="tag">sub</span>}
         {s.from_bundle && <span className="tag">imported</span>}
+        {hidden && <span className="tag">hidden</span>}
       </div>
       {row.childCount > 0 && (
         <button

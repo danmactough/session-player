@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as Reac
 import type { Source } from "../types";
 import { basename, dirname, tildify } from "../lib/format";
 import { useScrollAnchor } from "../lib/useScrollAnchor";
+import { ContextMenu } from "./ContextMenu";
 
 export interface ProjectSummary {
   project: string;
@@ -33,6 +34,8 @@ const DRAG_THRESHOLD = 4;
 export function ProjectNav({ projects, total, selected, onSelect, onHide, onReorder, resetKey, initialScroll, onScrollTop }: Props) {
   const navRef = useRef<HTMLElement>(null);
   const [drag, setDrag] = useState<{ project: string; index: number } | null>(null);
+  // The project right-clicked, and where, until its menu closes.
+  const [menu, setMenu] = useState<{ project: string; x: number; y: number } | null>(null);
   const dragRef = useRef<{ project: string; index: number } | null>(null);
   const press = useRef<{ project: string; y: number; dragging: boolean } | null>(null);
   // The click that follows a drag's pointerup must not select the project.
@@ -171,6 +174,10 @@ export function ProjectNav({ projects, total, selected, onSelect, onHide, onReor
           onPointerMove={onPointerMove}
           onPointerUp={() => endDrag(true)}
           onPointerCancel={() => endDrag(false)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setMenu({ project: x.project, x: e.clientX, y: e.clientY });
+          }}
         >
           <button
             className={`proj ${selected.includes(x.project) ? "active" : ""}`}
@@ -197,17 +204,17 @@ export function ProjectNav({ projects, total, selected, onSelect, onHide, onReor
             </span>
             <span className="proj-n">{x.count}</span>
           </button>
-          <button
-            className="proj-hide"
-            title="Hide this project and its sessions (unhide in Settings)"
-            aria-label={`Hide ${basename(x.project)}`}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => onHide(x.project)}
-          >
-            Hide
-          </button>
         </div>
       ))}
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          label="Project actions"
+          items={[{ label: "Hide", title: "Hide this project and its sessions (unhide in Settings)", choose: () => onHide(menu.project) }]}
+          onClose={() => setMenu(null)}
+        />
+      )}
     </nav>
   );
 }

@@ -588,32 +588,6 @@ mark {
 .proj-item {
   position: relative;
 }
-.proj-hide {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  padding: 2px 6px;
-  border-radius: 4px;
-  font: 10.5px var(--mono);
-  color: var(--muted);
-  opacity: 0;
-}
-.proj-item:hover .proj-hide,
-.proj-hide:focus-visible {
-  opacity: 1;
-}
-/* The button takes the place of the source dots and count. */
-.proj-item:hover .proj-dots,
-.proj-item:hover .proj-n {
-  visibility: hidden;
-}
-.proj-hide:hover {
-  color: var(--ink);
-}
-.projects.dragging .proj-hide {
-  display: none;
-}
 .projects.dragging,
 .projects.dragging .proj {
   cursor: grabbing;
@@ -3683,6 +3657,6 @@ button.report-row:hover {
   margin-top: 0;
 }
 
-.session-context-menu { position: fixed; z-index: 100; min-width: 176px; }
-.session-context-menu li:hover, .session-context-menu li:focus { background: var(--hover); color: var(--ink); outline: none; }
+.context-menu { position: fixed; z-index: 100; min-width: 176px; }
+.context-menu li:hover, .context-menu li:focus { background: var(--hover); color: var(--ink); outline: none; }
 .rename-sheet input { width: 100%; margin: 12px 0 18px; padding: 8px; color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: 5px; }

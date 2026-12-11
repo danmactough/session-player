@@ -1,6 +1,6 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
-import type { SearchHit, NoteSummary } from "../types";
+import type { SearchHit, NoteSummary, SessionRow } from "../types";
 import { OUTCOME_LABEL, sessionKey } from "../lib/notes";
 import type { ListRow } from "../lib/tree";
 import { basename, compact, dayBucket, relTime } from "../lib/format";
@@ -26,6 +26,9 @@ interface Props {
   picked: Set<string>;
   onSelect: (path: string, how: ClickHow) => void;
   onToggle: (path: string) => void;
+  hasCustomName: (s: SessionRow) => boolean;
+  onRename: (s: SessionRow) => void;
+  onRestore: (s: SessionRow) => void;
   hits: Map<string, SearchHit> | null;
   showProject: boolean;
   notes: Map<string, NoteSummary>;
@@ -42,8 +45,18 @@ interface Props {
 
 const itemKey = (it: Item) => (it.kind === "head" ? `head:${it.label}` : it.row.s.path);
 
-export function SessionList({ rows, selected, picked, onSelect, onToggle, hits, showProject, notes, groupByDay, resetKey, memo, onBlankClick }: Props) {
+export function SessionList({ rows, selected, picked, onSelect, onToggle, hasCustomName, onRename, onRestore, hits, showProject, notes, groupByDay, resetKey, memo, onBlankClick }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState<{ s: SessionRow; x: number; y: number } | null>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+    window.addEventListener("click", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("keydown", key, true);
+    return () => { window.removeEventListener("click", close); window.removeEventListener("scroll", close, true); window.removeEventListener("keydown", key, true); };
+  }, [menu]);
   const items = useMemo<Item[]>(() => {
     if (!groupByDay) return rows.map((row) => ({ kind: "row", row }));
     const out: Item[] = [];
@@ -163,6 +176,7 @@ export function SessionList({ rows, selected, picked, onSelect, onToggle, hits, 
                   picked={picked.has(it.row.s.path)}
                   onSelect={onSelect}
                   onToggle={onToggle}
+                  onContext={(s, x, y) => setMenu({ s, x: Math.min(x, window.innerWidth - 180), y: Math.min(y, window.innerHeight - 80) })}
                   hit={hits?.get(it.row.s.path)}
                   showProject={showProject}
                   // A pi branch shares its session's notes; its own label stays.
@@ -173,6 +187,10 @@ export function SessionList({ rows, selected, picked, onSelect, onToggle, hits, 
           );
         })}
       </div>
+      {menu && <ul className="menu-list session-context-menu" role="menu" aria-label="Session actions" style={{ left: menu.x, top: menu.y }}>
+        <li role="menuitem" tabIndex={0} onClick={() => onRename(menu.s)} onKeyDown={(e) => { if (e.key === "Enter") { onRename(menu.s); setMenu(null); } }}>Rename…</li>
+        {hasCustomName(menu.s) && <li role="menuitem" tabIndex={0} onClick={() => onRestore(menu.s)} onKeyDown={(e) => { if (e.key === "Enter") { onRestore(menu.s); setMenu(null); } }}>Restore original name</li>}
+      </ul>}
     </div>
   );
 }
@@ -183,6 +201,7 @@ const Row = memo(function Row({
   picked,
   onSelect,
   onToggle,
+  onContext,
   hit,
   showProject,
   note,
@@ -193,6 +212,7 @@ const Row = memo(function Row({
   picked: boolean;
   onSelect: (p: string, how: ClickHow) => void;
   onToggle: (p: string) => void;
+  onContext: (s: SessionRow, x: number, y: number) => void;
   hit?: SearchHit;
   showProject: boolean;
 }) {
@@ -207,6 +227,7 @@ const Row = memo(function Row({
       // Keeps ⇧-click from selecting the text between the rows.
       onMouseDown={(e) => e.shiftKey && e.preventDefault()}
       onClick={(e) => onSelect(s.path, { toggle: e.metaKey || e.ctrlKey, range: e.shiftKey })}
+      onContextMenu={(e) => { if (!s.branch_of) { e.preventDefault(); onContext(s, e.clientX, e.clientY); } }}
     >
       <div className="srow-title">
         {kind === "branch" ? <BranchIcon className="branch-glyph" /> : <span className={`sdot src-${s.source}`} title={s.source} />}

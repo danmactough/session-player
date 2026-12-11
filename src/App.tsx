@@ -226,6 +226,9 @@ DEFAULT_PREFS.lists = { transcripts: pickList(DEFAULT_PREFS), statistics: pickLi
 
 export default function App() {
   const [rawSessions, setSessions] = useState<SessionRow[] | null>(null);
+  const [sessionNames, setSessionNames] = useState<Record<string, string>>({});
+  const [renaming, setRenaming] = useState<SessionRow | null>(null);
+  const [nameDraft, setNameDraft] = useState("");
   const [prefs, setPrefs] = useState<Prefs | null>(null);
   const view: View = prefs?.view ?? "transcripts";
   const [query, setQuery] = usePerView(view, () => "");
@@ -244,6 +247,11 @@ export default function App() {
     // Keep the text while it fades out.
     noticeTimer.current = window.setTimeout(() => setNotice((n) => ({ ...n, shown: false })), ms);
   }, []);
+  useEffect(() => {
+    api.getSetting("session_names").then((raw) => {
+      if (raw) setSessionNames(JSON.parse(raw));
+    }).catch((e) => showNotice(`Couldn't load session names: ${e}`, 8000));
+  }, [showNotice]);
   const { server } = useServer();
   // Copies the remote project's sessions into this computer's library, under a checkout the user
   // picks here, through the local server's `pull`.
@@ -277,7 +285,7 @@ export default function App() {
   useEffect(() => {
     api.defaultPrompts().then(setBuiltInPrompts, () => {});
   }, []);
-  const overlay = sheet || help || !!exporting || !!importing || !!noticeAsk || !!promptFor;
+  const overlay = sheet || help || !!exporting || !!importing || !!noticeAsk || !!promptFor || !!renaming;
   const [version, setVersion] = useState(0);
   const [projectFilter, setProjectFilter] = usePerView(view, () => "");
   const projectFilterRef = useRef<HTMLInputElement>(null);
@@ -432,12 +440,26 @@ export default function App() {
 
   // Folding the error setting in here keeps every count, badge and filter consistent.
   const sessions = useMemo(
-    () =>
-      p.countExits && rawSessions
-        ? rawSessions.map((s) => (s.exit_count ? { ...s, error_count: s.error_count + s.exit_count } : s))
-        : rawSessions,
-    [rawSessions, p.countExits],
+    () => rawSessions?.map((s) => ({
+      ...s,
+      title: sessionNames[sessionKey(s)] || s.title,
+      error_count: s.error_count + (p.countExits ? s.exit_count : 0),
+    })) ?? null,
+    [rawSessions, p.countExits, sessionNames],
   );
+
+  const saveSessionName = async (s: SessionRow, name: string | null) => {
+    const next = { ...sessionNames };
+    if (name) next[sessionKey(s)] = name;
+    else delete next[sessionKey(s)];
+    try {
+      await api.setSetting("session_names", JSON.stringify(next));
+      setSessionNames(next);
+      setRenaming(null);
+    } catch (e) {
+      showNotice(`Couldn't save session name: ${e}`, 8000);
+    }
+  };
 
   const hiddenSet = useMemo(() => new Set(p.hiddenProjects), [p.hiddenProjects]);
 
@@ -1403,6 +1425,9 @@ export default function App() {
                 onBlankClick={picking ? clearPicked : undefined}
                 onSelect={clickRow}
                 onToggle={toggleExpanded}
+                hasCustomName={(s) => !!sessionNames[sessionKey(s)]}
+                onRename={(s) => { setNameDraft(s.title); setRenaming(s); }}
+                onRestore={(s) => void saveSessionName(s, null)}
                 hits={hits}
                 showProject={!(scoped && p.projects.length === 1)}
                 notes={notes}
@@ -1510,6 +1535,18 @@ export default function App() {
       </main>
 
       {help && <ShortcutsSheet onClose={() => setHelp(false)} />}
+      {renaming && (
+        <div className="sheet-backdrop" onClick={() => setRenaming(null)}>
+          <form className="sheet rename-sheet" role="dialog" aria-modal="true" aria-labelledby="rename-title" onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); if (nameDraft.trim()) void saveSessionName(renaming, nameDraft.trim()); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setRenaming(null); } }}>
+            <h2 id="rename-title">Rename session</h2>
+            <input autoFocus aria-label="Session name" value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} />
+            <div className="notice-actions">
+              <button type="button" className="ghost" onClick={() => setRenaming(null)}>Cancel</button>
+              <button className="primary" disabled={!nameDraft.trim()}>Save</button>
+            </div>
+          </form>
+        </div>
+      )}
       {promptFor && builtInPrompts && (
         <PromptSheet
           title={promptFor === "analyze" ? "What should Analyze look for?" : "What should the report look for?"}

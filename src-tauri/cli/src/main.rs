@@ -875,6 +875,7 @@ fn cmd_doctor(
     let bin = agent_bin(&agent).with_context(|| format!("Couldn't find the {agent} command. Install {name} and sign in, then try again."))?;
     let project = project_of(project)?;
     let mut command = std::process::Command::new(&bin);
+    command.env("PATH", llm::agent_path(&dirs::home_dir().unwrap_or_default(), std::env::var_os("PATH").as_deref()));
     if Path::new(&project).is_dir() {
         command.current_dir(&project);
     }
@@ -899,7 +900,7 @@ fn saved_backend(backend: &Backend) -> Option<String> {
 fn agent_bin(agent: &str) -> Option<PathBuf> {
     let home = dirs::home_dir().unwrap_or_default();
     let fallbacks = match agent {
-        "codex" => vec![home.join(".local/bin/codex")],
+        "codex" => vec![home.join(".local/bin/codex"), home.join(".npm-global/bin/codex")],
         "pi" => vec![home.join(".local/bin/pi"), home.join(".npm-global/bin/pi")],
         _ => vec![home.join(".local/bin/claude"), home.join(".claude/local/claude")],
     };

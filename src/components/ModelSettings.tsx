@@ -27,19 +27,20 @@ interface Props {
 
 /** Which CLI Analyze and reports run, and the model and context window for each. */
 export function ModelSettings({ backend, picked, onBackend, picks, onPicks }: Props) {
-  // Kept with the backend it's for, so a switch shows nothing until the new backend answers.
-  const [loaded, setLoaded] = useState<{ backend: ModelBackend; list: ModelList | null; err: string | null } | null>(null);
+  const [loaded, setLoaded] = useState<Partial<Record<ModelBackend, { list: ModelList | null; err: string | null }>>>({});
   useEffect(() => {
     let live = true;
-    api
-      .listModels(backend)
-      .then((list) => live && setLoaded({ backend, list, err: null }))
-      .catch((e) => live && setLoaded({ backend, list: null, err: String(e) }));
+    for (const { key } of BACKENDS) {
+      api.listModels(key).then(
+        (list) => live && setLoaded((previous) => ({ ...previous, [key]: { list, err: null } })),
+        (e) => live && setLoaded((previous) => ({ ...previous, [key]: { list: null, err: String(e) } })),
+      );
+    }
     return () => {
       live = false;
     };
-  }, [backend]);
-  const current = loaded?.backend === backend ? loaded : null;
+  }, []);
+  const current = loaded[backend];
   const list = current?.list ?? null;
   const err = current?.err ?? null;
 
@@ -55,7 +56,8 @@ export function ModelSettings({ backend, picked, onBackend, picks, onPicks }: Pr
     <>
       <div className="segmented" role="radiogroup" aria-label="Model backend">
         {BACKENDS.map((b) => (
-          <button key={b.key} role="radio" aria-checked={backend === b.key} className={backend === b.key ? "on" : ""} onClick={() => onBackend(b.key)}>
+          <button key={b.key} role="radio" aria-checked={backend === b.key} className={backend === b.key ? "on" : ""}
+            disabled={!loaded[b.key]?.list || !!loaded[b.key]?.list?.unavailable} title={loaded[b.key]?.err ?? loaded[b.key]?.list?.unavailable ?? undefined} onClick={() => onBackend(b.key)}>
             {b.label}
           </button>
         ))}
@@ -64,6 +66,10 @@ export function ModelSettings({ backend, picked, onBackend, picks, onPicks }: Pr
         {!picked && <>Not picked yet, so the first installed of these is used. </>}
         Analyze and reports run the <code>{cli}</code> command on the server&rsquo;s machine, with its own sign-in and with its tools turned off.
       </p>
+      {BACKENDS.map((b) => {
+        const problem = loaded[b.key]?.err ?? loaded[b.key]?.list?.unavailable;
+        return problem && b.key !== backend ? <p className="sheet-note" key={b.key}>{b.label}: {problem}</p> : null;
+      })}
       {!current && <p className="sheet-note">Checking {cli}&hellip;</p>}
       {err && <div className="sheet-err">{err}</div>}
       {list?.unavailable && <div className="sheet-err">{list.unavailable}</div>}

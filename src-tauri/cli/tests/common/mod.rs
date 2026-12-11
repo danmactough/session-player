@@ -351,6 +351,7 @@ impl FakeClaude {
             &script,
             format!(
                 r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 'claude test'; exit 0; fi
 dir='{dir}'
 model=''
 prev=''

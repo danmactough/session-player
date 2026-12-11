@@ -818,8 +818,12 @@ mark {
   text-overflow: ellipsis;
   max-width: 150px;
 }
-.segmented button:hover {
+.segmented button:hover:not(:disabled) {
   color: var(--ink);
+}
+.segmented button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 .segmented button.on {
   background: var(--select);

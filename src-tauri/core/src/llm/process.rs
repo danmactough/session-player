@@ -16,6 +16,24 @@ use crate::runlog;
 /// Stops a call that hangs (a network stall, say) rather than leave it running.
 const TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
+pub fn check_version(bin: &std::path::Path, env: &[(String, String)]) -> anyhow::Result<()> {
+    let mut child = Command::new(bin).arg("--version").envs(env.iter().cloned()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+        .with_context(|| format!("Couldn't run {}", bin.display()))?;
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            if status.success() { return Ok(()); }
+            bail!("{} could not start ({status})", bin.display());
+        }
+        if started.elapsed() >= Duration::from_secs(5) {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("{} did not answer --version", bin.display());
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 pub struct Output {
     pub status: ExitStatus,
     pub stdout: Vec<u8>,
@@ -102,10 +120,16 @@ pub struct EmptyDir(pub PathBuf);
 
 impl EmptyDir {
     pub fn new(name: &str) -> anyhow::Result<EmptyDir> {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!("sp-{name}-{}-{nanos}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
-        Ok(EmptyDir(dir))
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("sp-{name}-{}-{n}", std::process::id()));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Ok(EmptyDir(dir)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
     }
 }
 

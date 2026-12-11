@@ -49,7 +49,7 @@ Session Player finds sessions in the usual folders for Claude Code, Codex and pi
 
 ### Find a session
 
-The **Projects** column narrows the list by project; `⌘`-click to choose several. Its **Filter** menu narrows by agent, or with **Only with errors** keeps sessions that hit an error. Subagents, forks and pi branches are grouped under the session they came from.
+The **Projects** column narrows the list by project; `⌘`-click to choose several. Its **Filter** menu narrows by agent, or with **Only with errors** keeps sessions that hit an error. Subagents, forks and pi branches are grouped under the session they came from. Right-click a session to rename it or restore its original name. Names are saved in Session Player on the server and do not change the agent’s log.
 
 ### Search
 

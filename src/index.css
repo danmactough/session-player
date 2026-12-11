@@ -3682,3 +3682,7 @@ button.report-row:hover {
   font-weight: 400;
   margin-top: 0;
 }
+
+.session-context-menu { position: fixed; z-index: 100; min-width: 176px; }
+.session-context-menu li:hover, .session-context-menu li:focus { background: var(--hover); color: var(--ink); outline: none; }
+.rename-sheet input { width: 100%; margin: 12px 0 18px; padding: 8px; color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: 5px; }

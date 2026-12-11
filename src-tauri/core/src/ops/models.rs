@@ -48,7 +48,7 @@ pub(super) fn list_models(ctx: &Arc<Ctx>, _device: &DeviceId, req: &ListModelsRe
         // None installed: report the first, which says what to install.
         None => ctx.backend_name().unwrap_or_else(|_| llm::BACKENDS[0].to_string()),
     };
-    let backend = match ctx.backend_named(&name) {
+    let backend = match ctx.backend_named(&name).and_then(|backend| { backend.check()?; Ok(backend) }) {
         Ok(backend) => backend,
         Err(e) => {
             return Ok(ModelList {

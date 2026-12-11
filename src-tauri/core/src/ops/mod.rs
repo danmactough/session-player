@@ -231,7 +231,7 @@ impl Ctx {
         }
         llm::BACKENDS
             .iter()
-            .find(|name| self.backend_named(name).is_ok())
+            .find(|name| self.backend_named(name).is_ok_and(|backend| backend.check().is_ok()))
             .map(|name| name.to_string())
             .context("Analyze needs Claude Code, Codex or pi. Install one and sign in, then try again.")
     }

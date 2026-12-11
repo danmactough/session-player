@@ -81,6 +81,8 @@ pub const DEFAULT_CONTEXT_WINDOW: u64 = 200_000;
 pub trait Backend: Send + Sync {
     /// A short name for logs and settings, such as "claude".
     fn name(&self) -> &str;
+    /// Checks whether the backend's command can start on this machine.
+    fn check(&self) -> anyhow::Result<()> { Ok(()) }
     /// The model used for `task` when the user doesn't pick one. Empty means the CLI's own
     /// default.
     fn default_model(&self, task: Task) -> &str;

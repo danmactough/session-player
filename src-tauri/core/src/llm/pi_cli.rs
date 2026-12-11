@@ -63,6 +63,7 @@ impl PiCli {
 }
 
 impl Backend for PiCli {
+    fn check(&self) -> anyhow::Result<()> { process::check_version(&self.bin, &self.env) }
     fn name(&self) -> &str {
         "pi"
     }

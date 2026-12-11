@@ -16,6 +16,24 @@ use crate::runlog;
 /// Stops a call that hangs (a network stall, say) rather than leave it running.
 const TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
+pub fn check_version(bin: &std::path::Path, env: &[(String, String)]) -> anyhow::Result<()> {
+    let mut child = Command::new(bin).arg("--version").envs(env.iter().cloned()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+        .with_context(|| format!("Couldn't run {}", bin.display()))?;
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            if status.success() { return Ok(()); }
+            bail!("{} could not start ({status})", bin.display());
+        }
+        if started.elapsed() >= Duration::from_secs(5) {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("{} did not answer --version", bin.display());
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 pub struct Output {
     pub status: ExitStatus,
     pub stdout: Vec<u8>,

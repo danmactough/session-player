@@ -74,6 +74,7 @@ impl ClaudeCli {
 }
 
 impl Backend for ClaudeCli {
+    fn check(&self) -> anyhow::Result<()> { process::check_version(&self.bin, &self.env) }
     fn name(&self) -> &str {
         "claude"
     }

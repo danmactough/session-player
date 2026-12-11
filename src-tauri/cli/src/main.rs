@@ -22,11 +22,11 @@ use session_player_client::{
 use session_player_core::model::SessionRow;
 use session_player_core::ops::{
     self, ACTION_RESPONSES, ACTION_VERDICTS, ADD_ROOT, ANALYZE_SESSIONS, AddRootRequest, ActionResponseChange, ActionResponsesRequest, ActionVerdictsRequest, AnalyzeSessionsRequest,
-    CANCEL_JOB, CancelJobRequest, Ctx, GENERATE_REPORT, GET_REPORT, GET_ROOTS, GenerateReportRequest, GetReportRequest, GetRootsRequest, HELLO, HelloRequest, Job,
+    CANCEL_JOB, CancelJobRequest, Ctx, GENERATE_REPORT, GET_REPORT, GET_ROOTS, GET_SETTING, GenerateReportRequest, GetReportRequest, GetRootsRequest, GetSettingRequest, HELLO, HelloRequest, Job,
     JobId, JobKind, JobState, LIST_REPORTS, LIST_SESSIONS, ListReportsRequest, ListSessionsRequest, NOTE_SUMMARIES, NoteSummariesRequest, Paths, PushedEvent,
     REINDEX, REMOVE_ROOT, REPORT_ANNOTATIONS, ReindexRequest, RemoveRootRequest, RootInfo, ReportAnnotationsRequest, SESSION_NOTES, SET_ACTION_RESPONSE, SessionNotesRequest, SetActionResponseRequest,
 };
-use session_player_core::{annotations, generate, index, reports, sync};
+use session_player_core::{annotations, index, llm, reports, sync};
 use session_player_server::pairing::{DeviceInfo, DevicesRequest, PairRequest, PairResponse, UnpairRequest};
 use session_player_server::service::{ServiceAction, ServiceReport, ServiceRequest};
 use session_player_server::{ServeParams, ServerConfig, TlsMode, serve};
@@ -118,7 +118,9 @@ enum Command {
         #[arg(long, hide = true, conflicts_with = "project")]
         repo: Option<String>,
     },
-    /// Have Claude fill in the outcome, components and annotations of a session
+    /// Have a model fill in the outcome, components and annotations of a session
+    ///
+    /// Runs the model backend picked in the app's Settings (Claude Code, Codex or pi).
     ///
     /// With no SESSION and no --since, analyzes the project's most recently
     /// active session. With --since, analyzes every session in range that
@@ -140,9 +142,9 @@ enum Command {
         scope: Scope,
         #[command(flatten)]
         prompt: Prompt,
-        /// The model that writes the report
-        #[arg(long, default_value = reports::DEFAULT_MODEL)]
-        model: String,
+        /// The model that writes the report. Defaults to the backend's model for reports (Claude Sonnet).
+        #[arg(long)]
+        model: Option<String>,
         /// Report only on sessions already analyzed; don't analyze the others first
         #[arg(long)]
         no_analyze: bool,
@@ -159,16 +161,20 @@ enum Command {
         #[command(flatten)]
         project: ProjectArg,
     },
-    /// Start a Claude Code session that works through a report's recommended actions
+    /// Start a coding-agent session that works through a report's recommended actions
     ///
-    /// Claude reads the report, proposes a concrete change for each open
+    /// The agent reads the report, proposes a concrete change for each open
     /// action, asks which to make, makes those, and records what you chose.
     Doctor {
         /// A report id (or the start of one). Defaults to the project's newest report.
         report: Option<String>,
         #[command(flatten)]
         project: ProjectArg,
-        /// Print the prompt instead of starting Claude
+        /// The agent to start. Defaults to the model backend picked in the app's Settings, else
+        /// the first of claude, codex and pi that is installed.
+        #[arg(long, value_parser = ["claude", "codex", "pi"])]
+        agent: Option<String>,
+        /// Print the prompt instead of starting the agent
         #[arg(long)]
         print: bool,
     },
@@ -531,12 +537,6 @@ fn find_session<'a>(rows: &'a [SessionRow], arg: &str) -> anyhow::Result<&'a Ses
     }
 }
 
-fn find_claude() -> Option<PathBuf> {
-    let home = dirs::home_dir().unwrap_or_default();
-    let on_path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).map(|d| d.join("claude")).collect()).unwrap_or_default();
-    on_path.into_iter().chain([home.join(".local/bin/claude"), home.join(".claude/local/claude")]).find(|p| p.is_file())
-}
-
 /// The focus text the flags give. `None` leaves it to wherever the command
 /// runs: the prompt saved in the app there, else the built-in one.
 fn focus(prompt: &Prompt) -> anyhow::Result<Option<String>> {
@@ -711,7 +711,7 @@ fn render(backend: &Backend, report: &reports::Report) -> anyhow::Result<String>
     Ok(markdown::report_markdown(report, &cited, &responses))
 }
 
-fn cmd_report(backend: &Backend, remote: Option<&str>, scope: &Scope, prompt: &Prompt, model: &str, no_analyze: bool, out: Option<&Path>) -> anyhow::Result<()> {
+fn cmd_report(backend: &Backend, remote: Option<&str>, scope: &Scope, prompt: &Prompt, model: Option<&str>, no_analyze: bool, out: Option<&Path>) -> anyhow::Result<()> {
     let (label, found) = scoped(backend, remote, scope)?;
     let focus = focus(prompt)?;
     let cancel = cancel_on_interrupt()?;
@@ -733,8 +733,8 @@ fn cmd_report(backend: &Backend, remote: Option<&str>, scope: &Scope, prompt: &P
         found.len()
     };
 
-    eprintln!("Writing a report on {writing} sessions with {model}…");
-    let req = GenerateReportRequest { paths: found.iter().map(|r| r.path.clone()).collect(), model: Some(model.to_string()), focus, analyze_first: !no_analyze };
+    eprintln!("Writing a report on {writing} sessions with {}…", model.unwrap_or("the default model"));
+    let req = GenerateReportRequest { paths: found.iter().map(|r| r.path.clone()).collect(), model: model.map(str::to_string), focus, analyze_first: !no_analyze };
     let mut saved = None;
     let job = backend.run(RunParams {
         start: &|b| b.call(&GENERATE_REPORT, &req),
@@ -831,7 +831,17 @@ Work through its \"Recommended actions\":
     )
 }
 
-fn cmd_doctor(backend: &Backend, remote: Option<&str>, paths: &Paths, data_dir: Option<&Path>, report: Option<&str>, project: &ProjectArg, print: bool) -> anyhow::Result<()> {
+#[allow(clippy::too_many_arguments)]
+fn cmd_doctor(
+    backend: &Backend,
+    remote: Option<&str>,
+    paths: &Paths,
+    data_dir: Option<&Path>,
+    report: Option<&str>,
+    project: &ProjectArg,
+    agent: Option<&str>,
+    print: bool,
+) -> anyhow::Result<()> {
     let report = find_report(backend, report, &|| project_keys(backend, remote, project))?;
     if report.actions.is_empty() {
         bail!("Report {} recommends no actions.", report.id);
@@ -851,17 +861,49 @@ fn cmd_doctor(backend: &Backend, remote: Option<&str>, paths: &Paths, data_dir: 
         println!("{prompt}");
         return Ok(());
     }
-    let claude = find_claude().context("Couldn't find the claude command. Install Claude Code and sign in, then try again.")?;
+    let agent = match agent {
+        Some(agent) => agent.to_string(),
+        None => saved_backend(backend)
+            .or_else(|| llm::BACKENDS.iter().find(|a| agent_bin(a).is_some()).map(|a| a.to_string()))
+            .unwrap_or_else(|| "claude".to_string()),
+    };
+    let name = match agent.as_str() {
+        "codex" => "Codex",
+        "pi" => "pi",
+        _ => "Claude Code",
+    };
+    let bin = agent_bin(&agent).with_context(|| format!("Couldn't find the {agent} command. Install {name} and sign in, then try again."))?;
     let project = project_of(project)?;
-    let mut command = std::process::Command::new(&claude);
+    let mut command = std::process::Command::new(&bin);
     if Path::new(&project).is_dir() {
         command.current_dir(&project);
     }
-    eprintln!("Starting Claude on “{}”…", markdown::one_line(&report.title));
+    eprintln!("Starting {name} on “{}”…", markdown::one_line(&report.title));
     use std::os::unix::process::CommandExt;
-    // Replaces this process, so Claude owns the terminal.
+    // Each takes the first prompt as its argument. Replaces this process, so the agent owns
+    // the terminal.
     let failed = command.arg(prompt).exec();
-    Err(failed).with_context(|| format!("Couldn't run {}", claude.display()))
+    Err(failed).with_context(|| format!("Couldn't run {}", bin.display()))
+}
+
+/// The model backend picked in the app's Settings (`modelBackend` in its saved prefs).
+fn saved_backend(backend: &Backend) -> Option<String> {
+    let prefs = backend.call(&GET_SETTING, &GetSettingRequest { key: "prefs".to_string() }).ok().flatten();
+    prefs
+        .and_then(|p| serde_json::from_str::<serde_json::Value>(&p).ok())
+        .and_then(|p| p.get("modelBackend")?.as_str().map(str::to_string))
+        .filter(|b| llm::BACKENDS.contains(&b.as_str()))
+}
+
+/// The installed command for the agent `sp doctor` starts.
+fn agent_bin(agent: &str) -> Option<PathBuf> {
+    let home = dirs::home_dir().unwrap_or_default();
+    let fallbacks = match agent {
+        "codex" => vec![home.join(".local/bin/codex")],
+        "pi" => vec![home.join(".local/bin/pi"), home.join(".npm-global/bin/pi")],
+        _ => vec![home.join(".local/bin/claude"), home.join(".claude/local/claude")],
+    };
+    llm::find_bin(agent, &fallbacks)
 }
 
 fn cmd_action(backend: &Backend, report: &str, number: usize, status: Option<Status>, note: Option<String>) -> anyhow::Result<()> {
@@ -1430,16 +1472,16 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<()> {
         }
         Command::Report { scope, prompt, model, no_analyze, out } => {
             let (b, remote) = open(true)?;
-            cmd_report(&b, remote.as_deref(), scope, prompt, model, *no_analyze, out.as_deref())
+            cmd_report(&b, remote.as_deref(), scope, prompt, model.as_deref(), *no_analyze, out.as_deref())
         }
         Command::Reports => cmd_reports(&open(false)?.0),
         Command::Show { report, project } => {
             let (b, remote) = open(false)?;
             cmd_show(&b, remote.as_deref(), report.as_deref(), project)
         }
-        Command::Doctor { report, project, print } => {
+        Command::Doctor { report, project, agent, print } => {
             let (b, remote) = open(true)?;
-            cmd_doctor(&b, remote.as_deref(), paths, cli.data_dir.as_deref(), report.as_deref(), project, *print)
+            cmd_doctor(&b, remote.as_deref(), paths, cli.data_dir.as_deref(), report.as_deref(), project, agent.as_deref(), *print)
         }
         Command::Action { report, number, status, note } => cmd_action(&open(false)?.0, report, *number, *status, note.clone()),
         Command::Pull { host, scope, dry_run } => cmd_pull(cli, paths, host, scope, *dry_run),
@@ -1470,7 +1512,7 @@ fn main() {
             eprintln!("{detached}");
             std::process::exit(130);
         }
-        if generate::is_cancelled(&e) || e.is::<Interrupted>() {
+        if llm::is_cancelled(&e) || e.is::<Interrupted>() {
             eprintln!("Cancelled");
             std::process::exit(130);
         }

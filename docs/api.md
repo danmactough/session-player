@@ -205,6 +205,7 @@ type Job = {
 | `cancel_generate` | `{ key }` | `null` |
 | `generating` | `{}` | `string[]`: session keys with a generate job running |
 | `default_prompts` | `{}` | `{ analyze, report }`: the built-in focus texts |
+| `list_models` | `{ backend?: "claude" \| "codex" \| "pi" }` (none: the one Analyze uses now) | `ModelList`: whether the backend's CLI runs here (`unavailable`), its default model for Analyze and reports, and the models it lists with their context windows |
 | `analyze_sessions` | `{ paths: string[], force?: bool, focus?: string }` | job id |
 
 - `key` is a session's key (its source and id); `path` is its file, as `list_sessions` gives it.
@@ -227,7 +228,7 @@ type Job = {
 | `set_action_response` | `{ input: { report_id, action_index, status?, note?, user_impact? } }` | `ActionResponse \| null` |
 | `action_verdicts` | `{ id }` | `[{ action_index, verdict, reasoning, report_id, report_title, created_at }]` |
 
-- `model` defaults to `sonnet`.
+- `model` defaults to the backend's model for reports: `sonnet` for Claude, `gpt-6.2-sol` for Codex, pi's own default model for pi.
 - `analyze_first` analyzes the sessions without an analysis first; otherwise they are left out.
 - `generate_report` answers 422 with no sessions and 409 while another report job runs.
 - `status` is `done`, `in_progress`, `declined` or `considering`. `user_impact` is `helped` or

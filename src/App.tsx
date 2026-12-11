@@ -3,7 +3,7 @@ import { api, onServerEvent, pullToLocal } from "./api";
 import { chooseFolder, isApp, localServerConnection, message, onMenuEvent } from "./lib/native";
 import { FetchTransport } from "./lib/transport";
 import { useServer } from "./lib/useServer";
-import type { AnnotationKind, IndexStats, NoteSummary, OnConflict, Outcome, SearchHit, SessionRow, SortKey, Source } from "./types";
+import type { AnnotationKind, IndexStats, ModelBackend, ModelPicks, NoteSummary, OnConflict, Outcome, SearchHit, SessionRow, SortKey, Source } from "./types";
 import { KINDS, KIND_LABEL, OUTCOME_LABEL, sessionKey } from "./lib/notes";
 import { FilterMenu } from "./components/FilterMenu";
 
@@ -131,6 +131,11 @@ interface Prefs {
   analyzePrompt: string | null;
   /** The user's own text for what a report focuses on; null uses the built-in text. */
   reportPrompt: string | null;
+  /** The CLI Analyze and reports run. The server reads this from the saved prefs; null uses the
+   * first installed of Claude Code, Codex and pi. */
+  modelBackend: ModelBackend | null;
+  /** The model and context window picked for each backend and task. The server reads this too. */
+  models: ModelPicks;
   /** Getting insights re-analyzes chosen sessions that were analyzed before, not only the unanalyzed ones. */
   reanalyzeForInsights: boolean;
   /** The summary under a transcript's title is hidden. */
@@ -207,6 +212,8 @@ const DEFAULT_PREFS: Prefs = {
   hideAnalyzeNotice: false,
   analyzePrompt: null,
   reportPrompt: null,
+  modelBackend: null,
+  models: {},
   reanalyzeForInsights: false,
   summaryCollapsed: false,
   autoCheckUpdates: true,
@@ -747,6 +754,20 @@ export default function App() {
     clearPicked();
   }, [setChoosing, clearPicked]);
   // A report that finishes opens in Insights.
+  // With no backend picked, the server uses the first installed; ask which, for the notice and Settings.
+  const [autoBackend, setAutoBackend] = useState<ModelBackend | null>(null);
+  useEffect(() => {
+    if (p.modelBackend) return;
+    let live = true;
+    api
+      .listModels()
+      .then((l) => live && setAutoBackend(l.backend))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [p.modelBackend]);
+  const modelBackend: ModelBackend = p.modelBackend ?? autoBackend ?? "claude";
   const reports = useReports((id) => update({ openReport: id }));
   const reading = view === "insights" && !building;
   // The backend lists reports newest first.
@@ -1060,7 +1081,7 @@ export default function App() {
           <div className="build-area">
             <h2 className="column-title">New Insight Report</h2>
             <p className="build-note">
-              Claude reads the analyses of the sessions you choose and reports the patterns it finds, with recommended changes. Sessions that
+              A model reads the analyses of the sessions you choose and reports the patterns it finds, with recommended changes. Sessions that
               haven&rsquo;t been analyzed yet are analyzed first.
             </p>
             <label className="setting-toggle build-check">
@@ -1512,6 +1533,7 @@ export default function App() {
       {noticeAsk && (
         <AnalyzeNotice
           count={noticeAsk.count}
+          backend={modelBackend}
           onOk={(dontShowAgain) => {
             if (dontShowAgain) update({ hideAnalyzeNotice: true });
             noticeAsk.resolve(true);
@@ -1564,6 +1586,12 @@ export default function App() {
           onTheme={(theme) => update({ theme })}
           authorName={p.authorName}
           onAuthorName={(authorName) => update({ authorName })}
+          modelBackend={modelBackend}
+          modelBackendPicked={!!p.modelBackend}
+          // Agreeing to send transcripts to one provider isn't agreeing for another, so the notice comes back.
+          onModelBackend={(picked) => update(picked === modelBackend ? { modelBackend: picked } : { modelBackend: picked, hideAnalyzeNotice: false })}
+          models={p.models}
+          onModels={(models) => update({ models })}
           showAnalyzeNotice={!p.hideAnalyzeNotice}
           onShowAnalyzeNotice={(show) => update({ hideAnalyzeNotice: !show })}
           autoCheckUpdates={p.autoCheckUpdates}

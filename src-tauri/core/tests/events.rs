@@ -37,7 +37,7 @@ fn open(dir: &Path, event_capacity: Option<usize>) -> Arc<Ctx> {
         paths,
         home,
         version: "9.9.9".to_string(),
-        claude: None,
+        backend: None,
         clock: Some(Arc::new(|| CLOCK)),
         event_capacity,
         upload_cap: None,

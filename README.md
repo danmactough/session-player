@@ -108,7 +108,7 @@ To install it:
 Then:
 
 - If `~/.local/bin` isn't on your `PATH`, the install says so; add it.
-- `sp analyze`, `sp report` and `sp doctor` run the `claude` command, so Claude Code must be installed and signed in on the machine. The other commands don't need it.
+- `sp analyze`, `sp report` and `sp doctor` run the model backend picked in the app's Settings (`claude`, `codex` or `pi`), or, when none is picked, the first of those that is installed. That CLI must be signed in. Claude Code isn't required. The other commands need none of them.
 - On Linux the database is in `~/.local/share/com.danmactough.sessionplayer`. Pass `--data-dir <folder>` to any `sp` command to keep it somewhere else.
 
 The commands:
@@ -124,7 +124,7 @@ sp analyze --since 2026-11-01         # analyze every session since a date that 
 sp report --since 2026-11-01          # write a report on those sessions and print it as Markdown
 sp reports                            # list saved reports
 sp show                               # print the repository's newest report again
-sp doctor                             # start Claude Code on the newest report's recommended actions
+sp doctor                             # start a coding agent on the newest report's recommended actions
 sp pull laptop --since 30d            # copy the repository's sessions, analysis and reports from another machine
 sp sessions laptop --since 30d        # list the sessions another machine has for the repository
 ```
@@ -134,7 +134,7 @@ sp sessions laptop --since 30d        # list the sessions another machine has fo
 - `--since` takes a date (`2026-11-01`), a date and time (`2026-11-01T09:30`) or an age (`12h`, `7d`, `2w`).
 - `analyze` and `report` take `--prompt "<text>"` or `--prompt-file <file>` (`-` for standard input) for what to focus on. Without either they use the prompt saved in the app, and the built-in one when there is none.
 - `report` first analyzes the sessions in range that have no analysis, unless given `--no-analyze`. `--model` picks the model and `--out <file>` writes the Markdown to a file.
-- `doctor` starts a Claude Code session in the repository. Claude reads the report, proposes a concrete change for each action not yet done or declined, asks which ones to make, makes those, and records each as done or declined with `sp action`, so the next report knows what you did. `--print` prints the prompt instead of starting Claude.
+- `doctor` starts a coding-agent session in the repository: Claude Code, Codex or pi, as `--agent` says, else the backend picked in Settings, else the first installed. The agent reads the report, proposes a concrete change for each action not yet done or declined, asks which ones to make, makes those, and records each as done or declined with `sp action`, so the next report knows what you did. `--print` prints the prompt instead of starting the agent.
 - `sp action <report> <number> --status done|in-progress|declined|considering --note "<text>"` records a response yourself.
 
 To work on one repository from several machines, pull its sessions from the others:
@@ -322,7 +322,8 @@ src-tauri/core/src/            no Tauri dependency, so its tests need no GUI lib
   index.rs                     scan, incremental re-index (mtime+size), SQLite + FTS5
   bundle.rs                    export/import of .spsession bundles, the imported-session library
   annotations.rs               session metadata and annotations, kept apart from the index tables
-  generate.rs                  suggesting metadata and annotations with Claude Haiku via the claude CLI
+  generate.rs                  the Analyze prompt: suggesting metadata and annotations from a transcript
+  llm/                         the model behind Analyze and Reports: the Backend trait and the claude, codex and pi CLI backends
   reports.rs                   reports on sets of sessions: takeaways and recommended actions, kept for good
   sync.rs                      copying a repository's sessions, analysis and reports between machines
   ops/                         every operation the server, the CLI and the app run (see docs/api.md)
@@ -409,16 +410,17 @@ Until you pick an action, the button uses the agent's own app.
 
 #### Analyze
 
-- **Analyze** asks Claude Haiku for the outcome, components and annotations. It runs the `claude` command from Claude Code with no tools and the transcript passed as data.
+- **Analyze** asks a small, fast model for the outcome, components and annotations: Claude Haiku through the `claude` command, GPT-6-Luna through the `codex` command, or pi's own default model through the `pi` command. Each runs with its tools turned off and the transcript passed as data (see `src-tauri/core/src/llm/`).
 - It also sends the context the agent was given, each document once (up to 20,000 characters each and 60,000 in all), so it can tell when the agent ignored an instruction.
 - It runs with the variables your login shell exports and the `env` block of your Claude settings (`~/.claude/settings.json` and `settings.local.json`, or under `$CLAUDE_CONFIG_DIR`). When those name credentials of their own (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, an `apiKeyHelper`, or Bedrock or Vertex), Analyze uses only them, so an LLM gateway such as LiteLLM gets its base URL, token, `ANTHROPIC_CUSTOM_HEADERS` and model mappings. Otherwise it uses your Claude Code sign-in.
 - Each run replaces the outcome and components. The prompt's rules are fixed; only its "what to focus on" paragraph can be customized. Each run and each `claude` call is written to `~/Library/Logs/com.danmactough.sessionplayer/analyze.log`. Results generated from an earlier version of a growing transcript are marked as out of date. An annotation whose event isn't in the transcript any more is marked "event not found", not dropped.
-- Long sessions are sent in parts and the results merged. Analysis runs in the background and can be cancelled.
+- Long sessions are sent in parts and the results merged: each part holds about two characters of transcript per token of the model's context window. Analysis runs in the background and can be cancelled.
+- Settings → Analysis model picks the command (Claude Code, Codex or pi) and, for Analyze and for reports, the model and its context window. The window defaults to the one the CLI reports for the model (Codex's model catalog, `pi --list-models`), else 200,000 tokens.
 
 #### Reports
 
 - A report reads the outcomes, components and annotations of a set of sessions (not their titles or transcripts) and writes a title, a summary, key takeaways and recommended actions. Each action has a category (codebase, skill, instructions, environment or automation), a priority and the change to make.
-- It runs the `claude` command the same way Analyze does, with Claude Sonnet unless another model is chosen. Sessions are numbered `s1`…, and annotations `a1`…, so every takeaway and action cites what it rests on; one citing nothing it was given is dropped. Large sets are sent in groups of whole sessions and the results merged.
+- It runs the same backend as Analyze, with a stronger model unless another is chosen: Claude Sonnet, or GPT-6.2-Sol with Codex. pi uses its default model for both. Sessions are numbered `s1`…, and annotations `a1`…, so every takeaway and action cites what it rests on; one citing nothing it was given is dropped. Large sets are sent in groups of whole sessions and the results merged.
 - Each recommended action can have a status (done, in progress, declined, thinking about it) and a note, kept beside the report. A new report is told about responses from any report sharing a project with it, so it doesn't repeat a declined or failed recommendation without saying what changed.
 - Each action has a success check. Mark a Done action **Didn't help** yourself, or let a later report judge it: sessions started after the action was marked Done are compared to its check, and the report gives a verdict of worked, didn't work or too early. A verdict that it worked or didn't must cite those later sessions, or it is dropped.
 - Reports are saved in the app's database for good and never change. Each records the version of every annotation it was given, so editing or deleting an annotation later doesn't change what the report shows. Deleting a report releases versions no other report cites.

@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { appVersion, chooseFolder, isApp } from "../lib/native";
 import { useServer } from "../lib/useServer";
-import type { IndexStats, LibraryError, RootInfo } from "../types";
+import type { IndexStats, LibraryError, ModelBackend, ModelPicks, RootInfo } from "../types";
+import { ModelSettings } from "./ModelSettings";
 import { basename, tildify } from "../lib/format";
 import type { Theme } from "../lib/theme";
 
@@ -25,6 +26,12 @@ interface Props {
   onTheme: (theme: Theme) => void;
   authorName: string;
   onAuthorName: (name: string) => void;
+  modelBackend: ModelBackend;
+  /** False while the server picks the first installed backend itself. */
+  modelBackendPicked: boolean;
+  onModelBackend: (backend: ModelBackend) => void;
+  models: ModelPicks;
+  onModels: (models: ModelPicks) => void;
   showAnalyzeNotice: boolean;
   onShowAnalyzeNotice: (show: boolean) => void;
   autoCheckUpdates: boolean;
@@ -47,6 +54,11 @@ export function SettingsSheet({
   onTheme,
   authorName,
   onAuthorName,
+  modelBackend,
+  modelBackendPicked,
+  onModelBackend,
+  models,
+  onModels,
   showAnalyzeNotice,
   onShowAnalyzeNotice,
   autoCheckUpdates,
@@ -201,6 +213,9 @@ export function SettingsSheet({
           </span>
         </label>
 
+        <h3 className="settings-head">Analysis model</h3>
+        <ModelSettings backend={modelBackend} picked={modelBackendPicked} onBackend={onModelBackend} picks={models} onPicks={onModels} />
+
         <h3 className="settings-head">Annotations</h3>
         <label className="setting-field">
           <span>Your name</span>
@@ -212,8 +227,8 @@ export function SettingsSheet({
           <span>
             Show the notice before Analyze sends transcripts
             <span className="setting-note">
-              Explains that Analyze sends transcripts to Anthropic, and asks before it does. Ticking &ldquo;Don&rsquo;t show
-              this again&rdquo; on the notice turns this off.
+              Explains where Analyze sends transcripts (Anthropic, OpenAI or pi&rsquo;s model provider, as picked above), and asks before it
+              does. Ticking &ldquo;Don&rsquo;t show this again&rdquo; on the notice turns this off; picking another analysis model turns it back on.
             </span>
           </span>
         </label>
@@ -223,7 +238,7 @@ export function SettingsSheet({
             Open Log
           </button>
           <span className="setting-note">
-            Each Analyze and report run, and each call to claude. When one fails, the log has claude&rsquo;s own error output.
+            Each Analyze and report run, and each call to the model&rsquo;s command. When one fails, the log has the command&rsquo;s own error output.
           </span>
         </div>}
 

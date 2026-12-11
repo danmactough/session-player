@@ -8,6 +8,7 @@ mod export;
 mod generate_job;
 mod import;
 mod jobs;
+mod models;
 mod notes;
 mod report_ops;
 mod roots;
@@ -30,6 +31,7 @@ pub use devices::{Device, Offer, Offers};
 pub use export::*;
 pub use generate_job::*;
 pub use import::*;
+pub use models::*;
 pub use notes::*;
 pub use report_ops::*;
 pub use roots::*;
@@ -37,7 +39,7 @@ pub use sessions::*;
 pub use settings::*;
 pub use wire::*;
 
-use crate::generate::Claude;
+use crate::llm::{self, Backend};
 use crate::model::{Event, SessionRow};
 use crate::{annotations, index, reports, runlog, sync};
 use events::{Events, Since};
@@ -61,8 +63,9 @@ pub struct OpenParams {
     pub home: PathBuf,
     /// The server version `hello` reports.
     pub version: String,
-    /// Used in place of finding the `claude` command, so tests can run a stand-in.
-    pub claude: Option<Claude>,
+    /// The model backend for Analyze and Reports. None finds the installed `claude` command
+    /// when a job needs it.
+    pub backend: Option<Arc<dyn Backend>>,
     pub clock: Option<Clock>,
     /// How many events the ring keeps before older ones are answered with a Snapshot.
     pub event_capacity: Option<usize>,
@@ -77,7 +80,7 @@ pub struct Ctx {
     paths: Paths,
     home: PathBuf,
     version: String,
-    claude: Option<Claude>,
+    backend: Option<Arc<dyn Backend>>,
     clock: Clock,
     upload_cap: u64,
     extensions: Vec<Extension>,
@@ -125,7 +128,7 @@ impl Ctx {
             paths: params.paths,
             home: params.home,
             version: params.version,
-            claude: params.claude,
+            backend: params.backend,
             clock,
             upload_cap: params.upload_cap.unwrap_or(DEFAULT_UPLOAD_CAP),
             extensions: params.extensions,
@@ -208,23 +211,52 @@ impl Ctx {
         self.jobs.finish(id, state, error, self.now());
     }
 
-    /// The `claude` command: the stand-in the Ctx was opened with, else the one installed, with
-    /// this process's environment and the Claude settings.
-    fn claude(&self) -> anyhow::Result<Claude> {
-        if let Some(claude) = &self.claude {
-            return Ok(claude.clone());
+    /// The model backend: the one the Ctx was opened with, else the one picked in Settings
+    /// (`modelBackend`: claude, the default, codex or pi). Found per job rather than at open, so
+    /// installing a CLI or picking another doesn't need a restart.
+    fn backend(&self) -> anyhow::Result<Arc<dyn Backend>> {
+        if let Some(backend) = &self.backend {
+            return Ok(backend.clone());
+        }
+        let name = self.backend_name()?;
+        self.backend_named(&name)
+    }
+
+    /// The backend picked in Settings, else the first of `llm::BACKENDS` whose CLI is
+    /// installed, so someone without Claude Code gets Codex or pi without picking it.
+    fn backend_name(&self) -> anyhow::Result<String> {
+        let conn = index::open(&self.paths.db)?;
+        if let Some(saved) = saved_pref(&conn, "modelBackend") {
+            return Ok(saved);
+        }
+        llm::BACKENDS
+            .iter()
+            .find(|name| self.backend_named(name).is_ok())
+            .map(|name| name.to_string())
+            .context("Analyze needs Claude Code, Codex or pi. Install one and sign in, then try again.")
+    }
+
+    /// The backend called `name` (one of `llm::BACKENDS`), or the one the Ctx was opened with
+    /// when it has that name.
+    fn backend_named(&self, name: &str) -> anyhow::Result<Arc<dyn Backend>> {
+        if let Some(backend) = self.backend.as_ref().filter(|b| b.name() == name) {
+            return Ok(backend.clone());
         }
         let home = dirs::home_dir().unwrap_or_default();
-        let on_path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).map(|d| d.join("claude")).collect()).unwrap_or_default();
-        let bin = on_path
-            .into_iter()
-            .chain([home.join(".local/bin/claude"), home.join(".claude/local/claude")])
-            .find(|p| p.is_file())
-            .context("Couldn't find the claude command. Install Claude Code and sign in, then try again.")?;
-        let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".claude"));
-        let mut claude = Claude::new(bin, std::env::vars().collect(), &config_dir)?;
-        claude.log = Some(self.analyze_log());
-        Ok(claude)
+        Ok(match name {
+            "claude" => Arc::new(llm::ClaudeCli::find(&home)?),
+            "codex" => Arc::new(llm::CodexCli::find(&home)?),
+            "pi" => Arc::new(llm::PiCli::find(&home)?),
+            other => bail!("Unknown model backend {other:?}. Pick one in Settings."),
+        })
+    }
+
+    /// `model_choice` for `task`, written to the analyze log.
+    fn model_choice(&self, backend: &dyn Backend, task: llm::Task, requested: Option<&str>) -> anyhow::Result<ModelChoice> {
+        let conn = index::open(&self.paths.db)?;
+        let choice = model_choice(&conn, backend, task, requested);
+        runlog::append(&self.analyze_log(), &format!("{task:?} uses {}", choice.describe(backend)));
+        Ok(choice)
     }
 
     /// The index rows of `paths`, one per session key (a pi session's branches share one).
@@ -290,9 +322,60 @@ fn first_line(e: &anyhow::Error) -> String {
 
 /// The focus text the UI saved under `field` of its `prefs` setting, if any.
 fn saved_focus(conn: &rusqlite::Connection, field: &str) -> Option<String> {
-    let saved: Option<String> = conn.query_row("SELECT value FROM settings WHERE key='ui.prefs'", [], |r| r.get(0)).ok();
-    saved
-        .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+    saved_pref(conn, field)
+}
+
+/// The model a job uses for `task` and the context window its calls are sized for: the
+/// model asked for, else the one saved in Settings for this backend, else the backend's
+/// default; the window saved for that model, else the backend's, else
+/// `llm::DEFAULT_CONTEXT_WINDOW`. Settings keep them in the UI's preferences as
+/// `models.<backend>.<analyze|report>.{model, contextWindow}`.
+fn model_choice(conn: &rusqlite::Connection, backend: &dyn Backend, task: llm::Task, requested: Option<&str>) -> ModelChoice {
+    let task_name = match task {
+        llm::Task::Analyze => "analyze",
+        llm::Task::Report => "report",
+    };
+    let saved = saved_prefs(conn).and_then(|p| p.get("models")?.get(backend.name())?.get(task_name).cloned()).unwrap_or_default();
+    let saved_model = saved.get("model").and_then(|v| v.as_str()).map(str::trim).filter(|m| !m.is_empty());
+    let requested = requested.map(str::trim).filter(|m| !m.is_empty());
+    let model = requested.or(saved_model).unwrap_or(backend.default_model(task)).to_string();
+    // A window saved for one model doesn't apply to another asked for in a request.
+    let saved_window = saved.get("contextWindow").and_then(|v| v.as_u64()).filter(|w| *w > 0).filter(|_| requested.is_none() || requested == saved_model);
+    let (context_window, window_from) = match saved_window {
+        Some(w) => (w, "set in Settings"),
+        None => match backend.context_window(&model) {
+            Some(w) => (w, "from the backend"),
+            None => (llm::DEFAULT_CONTEXT_WINDOW, "assumed"),
+        },
+    };
+    ModelChoice { model, context_window, window_from }
+}
+
+/// See `model_choice`.
+#[derive(Debug, Clone)]
+pub(super) struct ModelChoice {
+    pub model: String,
+    /// In tokens.
+    pub context_window: u64,
+    /// Where the window came from, for the log.
+    pub window_from: &'static str,
+}
+
+impl ModelChoice {
+    fn describe(&self, backend: &dyn Backend) -> String {
+        format!("{}, {}-token context window ({})", llm::describe(backend, &self.model), self.context_window, self.window_from)
+    }
+}
+
+/// The UI's saved preferences.
+fn saved_prefs(conn: &rusqlite::Connection) -> Option<serde_json::Value> {
+    let saved: String = conn.query_row("SELECT value FROM settings WHERE key='ui.prefs'", [], |r| r.get(0)).ok()?;
+    serde_json::from_str(&saved).ok()
+}
+
+/// A text field of the UI's saved preferences, when set and not blank.
+fn saved_pref(conn: &rusqlite::Connection, field: &str) -> Option<String> {
+    saved_prefs(conn)
         .and_then(|prefs| prefs.get(field).and_then(|v| v.as_str()).map(str::to_string))
         .filter(|text| !text.trim().is_empty())
 }
@@ -454,6 +537,7 @@ operations! {
         CANCEL_GENERATE = "cancel_generate" (CancelGenerateRequest => ()) { body: Json, inline: false, access: Authenticated } => generate_job::cancel_generate;
         GENERATING = "generating" (GeneratingRequest => Vec<String>) { body: Json, inline: false, access: Authenticated } => generate_job::generating;
         DEFAULT_PROMPTS = "default_prompts" (DefaultPromptsRequest => DefaultPrompts) { body: Json, inline: false, access: Authenticated } => generate_job::default_prompts;
+        LIST_MODELS = "list_models" (ListModelsRequest => ModelList) { body: Json, inline: false, access: Authenticated } => models::list_models;
         ANALYZE_SESSIONS = "analyze_sessions" (AnalyzeSessionsRequest => JobId) { body: Json, inline: false, access: Authenticated } => analyze::analyze_sessions;
 
         GENERATE_REPORT = "generate_report" (GenerateReportRequest => JobId) { body: Json, inline: false, access: Authenticated } => report_ops::generate_report;

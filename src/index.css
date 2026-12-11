@@ -3664,3 +3664,21 @@ button.report-row:hover {
   border: 1px solid var(--line);
   border-radius: 6px;
 }
+
+.model-task {
+  margin: 4px 0 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.model-task-head {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.model-task-head .setting-note {
+  font-weight: 400;
+  margin-top: 0;
+}

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
-use session_player_core::test_support::{annotations as notes, generate, index, reports, sync};
+use session_player_core::test_support::{annotations as notes, index, llm, reports, sync};
 
 #[path = "../../testutil/tempdir.rs"]
 mod tempdir;
@@ -232,7 +232,7 @@ fn a_sessions_analysis_and_annotations_arrive_as_they_were_stored() {
 /// Writes and saves a report on the session with one recommended action.
 fn report_on(m: &Machine, id: &str) -> reports::Report {
     let mut ask = |_: &str, _: &str, _: &serde_json::Value| {
-        Ok(generate::ClaudeOutput {
+        Ok(llm::Reply {
             structured: json!({
                 "title": "Login tests", "summary": "s", "takeaways": [], "impact": [],
                 "actions": [{ "title": "Document the clock", "category": "instructions", "priority": "high", "change": "Add a Clock section",
@@ -242,7 +242,7 @@ fn report_on(m: &Machine, id: &str) -> reports::Report {
         })
     };
     let pick: reports::SessionPick = serde_json::from_value(json!({ "key": key(id), "title": "Login" })).unwrap();
-    let report = reports::generate(&m.conn, &[pick], None, &mut ask, &mut |_, _| {}).unwrap();
+    let report = reports::generate(&m.conn, &[pick], None, llm::DEFAULT_CONTEXT_WINDOW, &mut ask, &mut |_, _| {}).unwrap();
     reports::save_report(&m.conn, &report).unwrap();
     report
 }

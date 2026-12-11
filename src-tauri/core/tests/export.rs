@@ -147,7 +147,7 @@ fn a_preview_older_than_30_minutes_by_the_ctx_clock_is_dropped() {
         paths,
         home,
         version: "9.9.9".to_string(),
-        claude: None,
+        backend: None,
         clock: Some(Arc::new(move || clock.load(Ordering::SeqCst))),
         event_capacity: None,
         upload_cap: None,

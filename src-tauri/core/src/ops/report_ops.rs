@@ -13,13 +13,15 @@ use super::{
 };
 use crate::model::SessionRow;
 use crate::reports::{self, ActionResponse, ActionStatus, CitedAnnotation, LatestVerdict, Report, ReportSummary, UserImpact};
-use crate::{annotations, generate, index, runlog};
+use crate::llm::{self, Task};
+use crate::{annotations, index, runlog};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GenerateReportRequest {
     /// Session files as `list_sessions` gives them.
     pub paths: Vec<String>,
-    /// A model alias such as "sonnet"; None or empty is `reports::DEFAULT_MODEL`.
+    /// A model name or alias the backend understands, such as "sonnet"; None or empty is the
+    /// backend's default for reports.
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
@@ -90,7 +92,6 @@ pub(super) fn generate_report(ctx: &Arc<Ctx>, _device: &DeviceId, req: &Generate
         return Err(OpError::BadRequest("Pick at least one session to report on.".to_string()));
     }
     let rows = ctx.rows_of(&req.paths)?;
-    let model = req.model.as_deref().map(str::trim).filter(|m| !m.is_empty()).unwrap_or(reports::DEFAULT_MODEL).to_string();
     let mut running = ctx.reporting.lock().unwrap();
     if running.is_some() {
         return Err(OpError::Conflict("Another report is being written".to_string()));
@@ -100,7 +101,7 @@ pub(super) fn generate_report(ctx: &Arc<Ctx>, _device: &DeviceId, req: &Generate
     drop(running);
     runlog::append(
         &ctx.analyze_log(),
-        &format!("Report {} started on {} sessions with {model} and {}", id.0, rows.len(), focus_label(req.focus.as_deref())),
+        &format!("Report {} started on {} sessions with {}", id.0, rows.len(), focus_label(req.focus.as_deref())),
     );
 
     let ctx = ctx.clone();
@@ -109,14 +110,19 @@ pub(super) fn generate_report(ctx: &Arc<Ctx>, _device: &DeviceId, req: &Generate
     std::thread::spawn(move || {
         let slot = SlotGuard { ctx: ctx.clone(), job: job.clone(), slot: Slot::Reporting };
         let result = (|| -> anyhow::Result<String> {
-            let claude = ctx.claude()?;
+            let backend = ctx.backend()?;
+            let model = ctx.model_choice(&*backend, Task::Report, req.model.as_deref())?;
             let conn = index::open(&ctx.paths.db)?;
             if req.analyze_first {
                 let analyzed = analyzed_keys(&conn)?;
                 let unanalyzed: Vec<SessionRow> = rows.iter().filter(|r| !analyzed.contains(&annotations::session_key(r))).cloned().collect();
                 // The saved Analyze focus applies here; the request's focus is for the report.
                 let focus = saved_focus(&conn, "analyzePrompt");
-                analyze_many(&ctx, &AnalyzeMany { claude: &claude, rows: &unanalyzed, focus: focus.as_deref(), cancel: &cancel }, &|_, _| {});
+                if !unanalyzed.is_empty() {
+                    let analyze_model = ctx.model_choice(&*backend, Task::Analyze, None)?;
+                    let many = AnalyzeMany { backend: &*backend, model: &analyze_model, rows: &unanalyzed, focus: focus.as_deref(), cancel: &cancel };
+                    analyze_many(&ctx, &many, &|_, _| {});
+                }
                 if cancel.load(Ordering::SeqCst) {
                     bail!("Cancelled");
                 }
@@ -131,8 +137,11 @@ pub(super) fn generate_report(ctx: &Arc<Ctx>, _device: &DeviceId, req: &Generate
                 bail!("None of the {} sessions has an analysis to report on.", rows.len());
             }
             let focus = req.focus.clone().or_else(|| saved_focus(&conn, "reportPrompt"));
-            let mut ask = |system: &str, input: &str, schema: &serde_json::Value| generate::run_claude_model(&claude, &model, system, input, schema, &cancel);
-            let report = reports::generate(&conn, &picks, focus.as_deref(), &mut ask, &mut |done, total| {
+            let log = ctx.analyze_log();
+            let mut ask = |system: &str, input: &str, schema: &serde_json::Value| {
+                llm::ask(&*backend, Some(&log), &llm::Call { model: &model.model, system, input, schema, cancel: &cancel })
+            };
+            let report = reports::generate(&conn, &picks, focus.as_deref(), model.context_window, &mut ask, &mut |done, total| {
                 ctx.jobs.progress(&job, Progress { done, total });
                 ctx.publish(PushedEvent::ReportProgress(ReportProgress { job: job.0.clone(), done, total }));
             })?;
@@ -145,7 +154,7 @@ pub(super) fn generate_report(ctx: &Arc<Ctx>, _device: &DeviceId, req: &Generate
                 runlog::append(&log, &format!("Report {} done, saved as {report}", job.0));
                 (ReportDone { job: job.0.clone(), report: Some(report), error: None, cancelled: false }, JobState::Finished)
             }
-            Err(e) if generate::is_cancelled(&e) || cancel.load(Ordering::SeqCst) => {
+            Err(e) if llm::is_cancelled(&e) || cancel.load(Ordering::SeqCst) => {
                 runlog::append(&log, &format!("Report {} cancelled", job.0));
                 (ReportDone { job: job.0.clone(), report: None, error: None, cancelled: true }, JobState::Cancelled)
             }

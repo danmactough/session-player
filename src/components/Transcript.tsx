@@ -45,7 +45,7 @@ interface Props {
   authorName: string | null;
   /** Metadata or annotations changed, so the list's titles and filters should refresh. */
   onNotesChanged: () => void;
-  /** Asks, the first time, whether sending a transcript to Anthropic is all right. */
+  /** Asks, the first time, whether sending a transcript to the model's provider is all right. */
   /** The summary under the title (first prompt, analysis, stats) is hidden. */
   collapsed: boolean;
   onCollapse: (collapsed: boolean) => void;
@@ -218,7 +218,7 @@ export function Transcript({
     if (events) void loadNotes();
   }, [events, loadNotes]);
 
-  // Analyzing with Claude runs in the backend; progress arrives as events.
+  // Analyzing runs on the server; progress arrives as events.
   const [gen, setGen] = useState<{ done: number; total: number } | null>(null);
   const [genMessage, setGenMessage] = useState<string | null>(null);
   const loadNotesRef = useRef(loadNotes);

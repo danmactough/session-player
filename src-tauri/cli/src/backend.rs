@@ -77,7 +77,7 @@ pub fn new_ctx(paths: &Paths) -> anyhow::Result<Arc<Ctx>> {
         paths: paths.clone(),
         home: dirs::home_dir().context("Couldn't find the home folder")?,
         version: env!("CARGO_PKG_VERSION").to_string(),
-        claude: None,
+        backend: None,
         clock: None,
         event_capacity: None,
         upload_cap: None,

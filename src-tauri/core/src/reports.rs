@@ -13,7 +13,7 @@
 //! sessions ─► collect: outcome, components, current annotations (titles stay
 //!             with the report for the reader; the model isn't sent them)
 //!          ─► render, numbering sessions s1… and annotations a1…
-//!          ─► one call per part of about CHUNK_CHARS (each part whole sessions)
+//!          ─► one call per part of about chunk_chars (each part whole sessions)
 //!          ─► with several parts, one more call merges their reports
 //!          ─► refs mapped back to session keys and (id, version); unknown refs dropped
 //! ```
@@ -35,11 +35,13 @@ use crate::generate::{self, Ask};
 
 /// Changes whenever the prompt or schema changes, so a report says which it was written with.
 pub const PROMPT_VERSION: u32 = 3;
-/// The model alias reports use unless the user picks another.
-pub const DEFAULT_MODEL: &str = "sonnet";
 
-/// About 75k tokens of sessions per call.
-const CHUNK_CHARS: usize = 300_000;
+/// The characters of notes sent per call for a model with `context_window` tokens: about
+/// 3/8 of the window at 4 characters a token (300k characters for 200k tokens). Less than
+/// Analyze sends, because a report's reply is longer.
+pub fn chunk_chars(context_window: u64) -> usize {
+    ((context_window as usize).saturating_mul(3) / 2).max(8_000)
+}
 const MAX_TEXT: usize = 4_000;
 const MAX_ITEMS: usize = 12;
 
@@ -172,7 +174,7 @@ pub struct Report {
     pub id: String,
     pub created_at: i64,
     pub title: String,
-    /// The model that wrote it, as `claude` reported it.
+    /// The model that wrote it, as the backend reported it.
     pub model: String,
     pub prompt_version: u32,
     /// The user's own focus text, when the report wasn't written with the default.
@@ -801,8 +803,8 @@ fn report_schema() -> Value {
 /// Writes a report on the sessions in `picks`, asking the model through
 /// `ask` in parts when the notes are long. The report isn't saved; see
 /// `save_report`.
-pub fn generate(conn: &Connection, picks: &[SessionPick], focus: Option<&str>, ask: &mut Ask, progress: &mut dyn FnMut(usize, usize)) -> anyhow::Result<Report> {
-    generate_in_chunks(conn, picks, focus, CHUNK_CHARS, ask, progress)
+pub fn generate(conn: &Connection, picks: &[SessionPick], focus: Option<&str>, context_window: u64, ask: &mut Ask, progress: &mut dyn FnMut(usize, usize)) -> anyhow::Result<Report> {
+    generate_in_chunks(conn, picks, focus, chunk_chars(context_window), ask, progress)
 }
 
 pub fn generate_in_chunks(

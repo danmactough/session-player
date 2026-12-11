@@ -75,7 +75,7 @@ pub fn open_ctx_with(params: CtxParams, with: OpenWith) -> Arc<Ctx> {
         paths,
         home,
         version: VERSION.to_string(),
-        claude: None,
+        backend: None,
         clock: Some(Arc::new(move || clock.0.load(Ordering::SeqCst))),
         event_capacity: params.event_capacity,
         upload_cap: with.upload_cap,

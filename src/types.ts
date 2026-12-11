@@ -454,3 +454,40 @@ export interface PullResponse {
   responses: PullCounts;
   reports_added: number;
 }
+
+/** The CLI that Analyze and reports send transcripts and notes to. */
+export type ModelBackend = "claude" | "codex" | "pi";
+
+/** A model the backend can run. `context_window` is in tokens. */
+export interface ModelInfo {
+  id: string;
+  label: string;
+  context_window: number | null;
+}
+
+/** The model a task uses when none is picked. An empty `id` is the CLI's own default, named in `resolved` when it can be read. */
+export interface DefaultModel {
+  id: string;
+  resolved: string | null;
+  context_window: number | null;
+}
+
+/** What list_models gives for one backend. */
+export interface ModelList {
+  backend: ModelBackend;
+  /** Why the backend can't run here, such as its CLI not being installed. */
+  unavailable: string | null;
+  analyze_default: DefaultModel;
+  report_default: DefaultModel;
+  models: ModelInfo[];
+  models_error: string | null;
+}
+
+/** A task's model and context window picked in Settings; missing fields use the backend's. */
+export interface ModelPick {
+  model?: string;
+  contextWindow?: number;
+}
+
+/** Saved per backend, so switching backends and back keeps each one's picks. */
+export type ModelPicks = Partial<Record<ModelBackend, { analyze?: ModelPick; report?: ModelPick }>>;

@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 
 use serde_json::{Value, json};
-use session_player_core::test_support::{annotations as notes, generate, index, reports};
+use session_player_core::test_support::{annotations as notes, index, llm, reports};
 
 #[path = "../../testutil/tempdir.rs"]
 mod tempdir;
@@ -32,8 +32,8 @@ fn pick(key: &str, title: &str) -> reports::SessionPick {
     serde_json::from_value(json!({ "key": key, "title": title })).unwrap()
 }
 
-fn out(structured: Value) -> generate::ClaudeOutput {
-    generate::ClaudeOutput { structured, model: "claude-sonnet-5-5".into() }
+fn out(structured: Value) -> llm::Reply {
+    llm::Reply { structured, model: "claude-sonnet-5-5".into() }
 }
 
 #[test]
@@ -62,7 +62,7 @@ fn refs_map_back_to_sessions_and_annotation_versions() {
     };
     // The same key twice (two branches of one pi session) counts once.
     let picks = [pick("local:claude:a", "Fix the login test"), pick("local:claude:b", "Add fixtures"), pick("local:claude:a", "Fix the login test")];
-    let report = reports::generate(&conn, &picks, None, &mut ask, &mut |_, _| {}).unwrap();
+    let report = reports::generate(&conn, &picks, None, llm::DEFAULT_CONTEXT_WINDOW, &mut ask, &mut |_, _| {}).unwrap();
 
     let inputs = inputs.into_inner();
     assert_eq!(inputs.len(), 1);
@@ -127,8 +127,8 @@ fn long_input_is_sent_in_groups_of_whole_sessions_then_merged() {
 #[test]
 fn sessions_with_nothing_to_report_on_are_refused() {
     let (_dir, conn) = temp_db("empty");
-    let mut ask = |_: &str, _: &str, _: &Value| -> anyhow::Result<generate::ClaudeOutput> { panic!("no call expected") };
-    let err = reports::generate(&conn, &[pick("local:claude:none", "Nothing")], None, &mut ask, &mut |_, _| {}).unwrap_err();
+    let mut ask = |_: &str, _: &str, _: &Value| -> anyhow::Result<llm::Reply> { panic!("no call expected") };
+    let err = reports::generate(&conn, &[pick("local:claude:none", "Nothing")], None, llm::DEFAULT_CONTEXT_WINDOW, &mut ask, &mut |_, _| {}).unwrap_err();
     assert!(err.to_string().contains("Analyze them first"));
 }
 
@@ -146,9 +146,9 @@ fn a_saved_report_keeps_the_versions_it_was_given_until_it_is_deleted() {
     let mut ask = |_: &str, _: &str, _: &Value| {
         Ok(out(json!({ "title": "t", "summary": "s", "takeaways": [{ "text": "x", "refs": ["a1"] }], "actions": [] })))
     };
-    let first = reports::generate(&conn, &[pick(key, "A")], None, &mut ask, &mut |_, _| {}).unwrap();
+    let first = reports::generate(&conn, &[pick(key, "A")], None, llm::DEFAULT_CONTEXT_WINDOW, &mut ask, &mut |_, _| {}).unwrap();
     reports::save_report(&conn, &first).unwrap();
-    let second = reports::generate(&conn, &[pick(key, "A")], None, &mut ask, &mut |_, _| {}).unwrap();
+    let second = reports::generate(&conn, &[pick(key, "A")], None, llm::DEFAULT_CONTEXT_WINDOW, &mut ask, &mut |_, _| {}).unwrap();
     reports::save_report(&conn, &second).unwrap();
     assert_eq!(reports::reports(&conn).unwrap().iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), [second.id.as_str(), first.id.as_str()]);
     assert_eq!(reports::report(&conn, &first.id).unwrap().unwrap(), first);
@@ -176,7 +176,7 @@ fn a_report_shows_annotations_as_it_was_given_them() {
     let kept = annotate(&conn, key, notes::Kind::ToolError, "as reported");
     let gone = annotate(&conn, key, notes::Kind::Other, "deleted later");
     let mut ask = |_: &str, _: &str, _: &Value| Ok(out(json!({ "title": "t", "summary": "s", "takeaways": [{ "text": "x", "refs": ["a1"] }], "actions": [] })));
-    let report = reports::generate(&conn, &[pick(key, "A")], None, &mut ask, &mut |_, _| {}).unwrap();
+    let report = reports::generate(&conn, &[pick(key, "A")], None, llm::DEFAULT_CONTEXT_WINDOW, &mut ask, &mut |_, _| {}).unwrap();
     reports::save_report(&conn, &report).unwrap();
     notes::save_annotation(&conn, notes::Annotation { note: "edited".into(), ..kept.clone() }).unwrap();
     notes::delete_annotation(&conn, &gone.id).unwrap();
@@ -197,9 +197,9 @@ fn a_report_sends_and_records_the_users_own_focus() {
         systems.borrow_mut().push(system.to_string());
         Ok(out(json!({ "title": "t", "summary": "s", "takeaways": [{ "text": "x", "refs": ["a1"] }], "actions": [] })))
     };
-    let default = reports::generate(&conn, &[pick(key, "A")], None, &mut ask, &mut |_, _| {}).unwrap();
-    let same = reports::generate(&conn, &[pick(key, "A")], Some(reports::DEFAULT_FOCUS), &mut ask, &mut |_, _| {}).unwrap();
-    let custom = reports::generate(&conn, &[pick(key, "A")], Some(" Focus on test flakiness. "), &mut ask, &mut |_, _| {}).unwrap();
+    let default = reports::generate(&conn, &[pick(key, "A")], None, llm::DEFAULT_CONTEXT_WINDOW, &mut ask, &mut |_, _| {}).unwrap();
+    let same = reports::generate(&conn, &[pick(key, "A")], Some(reports::DEFAULT_FOCUS), llm::DEFAULT_CONTEXT_WINDOW, &mut ask, &mut |_, _| {}).unwrap();
+    let custom = reports::generate(&conn, &[pick(key, "A")], Some(" Focus on test flakiness. "), llm::DEFAULT_CONTEXT_WINDOW, &mut ask, &mut |_, _| {}).unwrap();
     let systems = systems.into_inner();
     assert!(systems[0].ends_with(reports::DEFAULT_FOCUS));
     assert!(systems[2].ends_with("\nFocus on test flakiness."));
@@ -233,7 +233,7 @@ fn earlier_report(conn: &rusqlite::Connection, native_id: &str, project: &str) -
                           "success_check": "Notes about fixtures stop appearing", "refs": ["s1"] }]
         })))
     };
-    let report = reports::generate(conn, &[pick(&key, "Earlier")], None, &mut ask, &mut |_, _| {}).unwrap();
+    let report = reports::generate(conn, &[pick(&key, "Earlier")], None, llm::DEFAULT_CONTEXT_WINDOW, &mut ask, &mut |_, _| {}).unwrap();
     reports::save_report(conn, &report).unwrap();
     report
 }
@@ -259,7 +259,7 @@ fn next_report(conn: &rusqlite::Connection, natives: &[&str], reply: Value) -> (
         *input.borrow_mut() = i.to_string();
         Ok(out(reply.clone()))
     };
-    let report = reports::generate(conn, &picks, None, &mut ask, &mut |_, _| {}).unwrap();
+    let report = reports::generate(conn, &picks, None, llm::DEFAULT_CONTEXT_WINDOW, &mut ask, &mut |_, _| {}).unwrap();
     (report, input.into_inner())
 }
 

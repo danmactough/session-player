@@ -12,7 +12,7 @@ use session_player_core::ops::{
     self, Ctx, EventsSince, JOB, Job, JobId, JobRequest, JobState, LIST_SESSIONS, ListSessionsRequest, OpenParams, Paths, PushedEvent, REINDEX,
     ReindexRequest,
 };
-use session_player_core::test_support::{annotations, generate, index};
+use session_player_core::test_support::{annotations, index, llm};
 
 pub const CLOCK: u64 = 7_000_000;
 
@@ -24,7 +24,7 @@ pub fn paths(dir: &Path) -> Paths {
 
 pub struct Open<'a> {
     pub dir: &'a Path,
-    pub claude: Option<generate::Claude>,
+    pub claude: Option<llm::ClaudeCli>,
     pub upload_cap: Option<u64>,
     /// Registers `<home>/.claude/projects` as a session folder.
     pub register_claude_root: bool,
@@ -45,7 +45,7 @@ pub fn open(params: Open) -> Arc<Ctx> {
         paths,
         home,
         version: "9.9.9".to_string(),
-        claude: params.claude,
+        backend: params.claude.map(|c| Arc::new(c) as Arc<dyn llm::Backend>),
         clock: Some(Arc::new(|| CLOCK)),
         event_capacity: None,
         upload_cap: params.upload_cap,
@@ -55,7 +55,7 @@ pub fn open(params: Open) -> Arc<Ctx> {
 }
 
 /// A Ctx whose home's Claude Code folder is a session folder.
-pub fn open_simple(dir: &Path, claude: Option<generate::Claude>) -> Arc<Ctx> {
+pub fn open_simple(dir: &Path, claude: Option<llm::ClaudeCli>) -> Arc<Ctx> {
     open(Open { dir, claude, upload_cap: None, register_claude_root: true })
 }
 
@@ -238,8 +238,8 @@ if [ "$model" = haiku ]; then cat "$dir/analysis.json"; else cat "$dir/report.js
         FakeClaude { dir }
     }
 
-    pub fn claude(&self) -> generate::Claude {
-        generate::Claude { bin: self.dir.join("claude"), env: vec![], api_key_helper: None, log: None }
+    pub fn claude(&self) -> llm::ClaudeCli {
+        llm::ClaudeCli { bin: self.dir.join("claude"), env: vec![], api_key_helper: None }
     }
 
     /// Every call waits until `release`.

@@ -10,7 +10,6 @@ use common::FakeClaude;
 use session_player_core::ops::{
     self, Ctx, GENERATE_REPORT, GET_REPORT, GenerateReportRequest, GetReportRequest, JobId, JobKind, JobState, OpError, PushedEvent, ReportDone,
 };
-use session_player_core::test_support::reports;
 use tempdir::TempDir;
 
 fn report(ctx: &Arc<Ctx>, ids: &[&str], model: Option<&str>, analyze_first: bool) -> Result<JobId, OpError> {
@@ -56,8 +55,7 @@ fn with_analyze_first_the_unanalyzed_sessions_are_analyzed_then_the_report_is_wr
     let (done, events) = common::wait_done(&ctx, &id);
 
     assert_eq!(done.state, JobState::Finished, "{done:?}");
-    assert_eq!(reports::DEFAULT_MODEL, "sonnet");
-    assert_eq!(fake.models(), ["haiku", reports::DEFAULT_MODEL], "s2 is analyzed, then the report is written");
+    assert_eq!(fake.models(), ["haiku", "sonnet"], "s2 is analyzed, then the report is written");
     assert!(common::is_analyzed(&ctx, &common::key(&common::row(&ctx, "s2"))));
     let done_events = report_done(&events);
     assert_eq!(done_events.len(), 1, "{done_events:?}");
@@ -156,4 +154,27 @@ fn the_next_report_can_start_the_moment_the_report_done_event_is_published() {
     let next = started.lock().unwrap().take().unwrap().expect("the next report started, not a Conflict");
     let (next, _) = common::wait_done(&ctx, &next);
     assert_eq!(next.state, JobState::Finished, "{next:?}");
+}
+
+fn save_prefs(ctx: &Arc<Ctx>, prefs: serde_json::Value) {
+    use session_player_core::ops::{SET_SETTING, SetSettingRequest};
+    ops::call(ctx, &SET_SETTING, &SetSettingRequest { key: "prefs".to_string(), value: prefs.to_string() }).expect("set_setting");
+}
+
+#[test]
+fn the_model_and_context_window_saved_in_settings_are_used_unless_the_request_names_a_model() {
+    let dir = TempDir::new("report-job-saved-model");
+    let (fake, ctx) = setup(&dir);
+    save_prefs(&ctx, serde_json::json!({ "models": { "claude": { "report": { "model": "opus", "contextWindow": 32000 } } } }));
+
+    let (done, _) = common::wait_done(&ctx, &report(&ctx, &["s1"], None, false).expect("generate_report"));
+    assert_eq!(done.state, JobState::Finished, "{done:?}");
+    let (done, _) = common::wait_done(&ctx, &report(&ctx, &["s1"], Some("sonnet"), false).expect("generate_report"));
+    assert_eq!(done.state, JobState::Finished, "{done:?}");
+    assert_eq!(fake.models(), ["opus", "sonnet"]);
+
+    let log = std::fs::read_to_string(ctx.paths().logs.join("analyze.log")).unwrap();
+    assert!(log.contains("Report uses claude --model opus, 32000-token context window (set in Settings)"), "{log}");
+    // The saved window is for the saved model; another model gets its own.
+    assert!(log.contains("Report uses claude --model sonnet, 200000-token context window (from the backend)"), "{log}");
 }

@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use serde::{Deserialize, Serialize};
 
 use super::generate_job::{AnalyzeSession, analyze_session};
-use super::{AnalyzeDone, AnalyzeProgress, Ctx, DeviceId, JobId, JobKind, JobState, OpError, Progress, PushedEvent, Slot, SlotGuard, first_line, internal, saved_focus};
-use crate::generate::{self, Claude};
+use super::{AnalyzeDone, AnalyzeProgress, Ctx, DeviceId, ModelChoice, JobId, JobKind, JobState, OpError, Progress, PushedEvent, Slot, SlotGuard, first_line, internal, saved_focus};
+use crate::llm::{self, Backend, Task};
 use crate::model::SessionRow;
 use crate::{annotations, index, runlog};
 
@@ -68,8 +68,14 @@ pub(super) fn analyze_sessions(ctx: &Arc<Ctx>, _device: &DeviceId, req: &Analyze
             ctx.publish(PushedEvent::AnalyzeProgress(event));
         };
         progress(0, None);
-        let counts = match ctx.claude() {
-            Ok(claude) => analyze_many(&ctx, &AnalyzeMany { claude: &claude, rows: &todo, focus: focus.as_deref(), cancel: &cancel }, &progress),
+        let counts = match ctx.backend() {
+            Ok(backend) => match ctx.model_choice(&*backend, Task::Analyze, None) {
+                Ok(model) => analyze_many(&ctx, &AnalyzeMany { backend: &*backend, model: &model, rows: &todo, focus: focus.as_deref(), cancel: &cancel }, &progress),
+                Err(e) => {
+                    runlog::append(&ctx.analyze_log(), &format!("Analyze FAILED: {e:#}"));
+                    Counts { analyzed: 0, failed: total }
+                }
+            },
             Err(e) => {
                 runlog::append(&ctx.analyze_log(), &format!("Analyze FAILED: {e:#}"));
                 Counts { analyzed: 0, failed: total }
@@ -96,7 +102,8 @@ pub(super) fn analyzed_keys(conn: &rusqlite::Connection) -> anyhow::Result<HashS
 }
 
 pub(super) struct AnalyzeMany<'a> {
-    pub claude: &'a Claude,
+    pub backend: &'a dyn Backend,
+    pub model: &'a ModelChoice,
     pub rows: &'a [SessionRow],
     pub focus: Option<&'a str>,
     pub cancel: &'a Arc<AtomicBool>,
@@ -129,13 +136,13 @@ pub(super) fn analyze_many(ctx: &Ctx, m: &AnalyzeMany, progress: &(dyn Fn(usize,
                 {
                     let key = annotations::session_key(row);
                     runlog::append(&ctx.analyze_log(), &format!("Analyze {key} started\n{}", row.path));
-                    let session = AnalyzeSession { claude: m.claude, key: &key, path: &row.path, branch: None, focus: m.focus, cancel: m.cancel };
+                    let session = AnalyzeSession { backend: m.backend, model: m.model, key: &key, path: &row.path, branch: None, focus: m.focus, cancel: m.cancel };
                     let result = match analyze_session(ctx, &session, &mut |_, _| {}) {
                         Ok(g) => {
                             analyzed.fetch_add(1, Ordering::SeqCst);
                             Ok(format!("{}, {} components, {} annotations", format!("{:?}", g.outcome).to_lowercase(), g.components.len(), g.annotations.len()))
                         }
-                        Err(e) if generate::is_cancelled(&e) => continue,
+                        Err(e) if llm::is_cancelled(&e) => continue,
                         Err(e) => {
                             failed.fetch_add(1, Ordering::SeqCst);
                             Err(first_line(&e))

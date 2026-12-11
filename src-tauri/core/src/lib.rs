@@ -2,6 +2,7 @@ pub mod annotations;
 pub mod bundle;
 pub mod generate;
 pub mod index;
+pub mod llm;
 pub mod model;
 pub mod ops;
 pub mod parse;
@@ -15,6 +16,7 @@ pub mod test_support {
     pub use crate::bundle;
     pub use crate::generate;
     pub use crate::index;
+    pub use crate::llm;
     pub use crate::model;
     pub use crate::model::SessionRow as Row;
     pub use crate::parse;

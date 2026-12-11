@@ -59,7 +59,7 @@ fn a_duplicate_extension_name_makes_opening_the_ctx_fail() {
         paths: session_player_core::ops::Paths { db: data.join("index.sqlite"), library: data.join("library"), logs: data.join("logs"), data: data.clone() },
         home: dir.join("home"),
         version: common::VERSION.to_string(),
-        claude: None,
+        backend: None,
         clock: None,
         event_capacity: None,
         upload_cap: None,

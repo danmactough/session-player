@@ -1,242 +1,14 @@
-//! Generating session metadata and annotations with the `claude` CLI that
-//! Claude Code installs, so generation uses the user's own sign-in. The
-//! transcript is untrusted: it goes to the model only on stdin, as data, and
-//! `claude` runs with no tools, MCP servers, settings or project files.
+//! Generating session metadata and annotations: building the prompt from a
+//! transcript and checking the reply. The model call itself goes through
+//! `Ask`, so any `llm::Backend` can answer.
 
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
-
-use anyhow::{Context, anyhow, bail};
+use anyhow::bail;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::annotations::{self, Annotation, Author, EventRef, Generation, Kind, Outcome, SessionMeta};
+use crate::llm::Reply;
 use crate::model::{Event, EventKind};
-use crate::runlog;
-
-/// The model alias passed to `claude`; the model that actually ran is read
-/// back from its output.
-pub const MODEL: &str = "haiku";
-
-/// Stops a call that hangs (a network stall, say) rather than leave it running.
-const TIMEOUT: Duration = Duration::from_secs(10 * 60);
-
-#[derive(Debug)]
-struct Cancelled;
-
-impl std::fmt::Display for Cancelled {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("Generation was cancelled")
-    }
-}
-
-impl std::error::Error for Cancelled {}
-
-pub fn is_cancelled(err: &anyhow::Error) -> bool {
-    err.is::<Cancelled>()
-}
-
-#[derive(Debug)]
-pub struct ClaudeOutput {
-    /// The reply, already checked by `claude` against the JSON schema.
-    pub structured: Value,
-    /// The model that answered, such as "claude-haiku-5-5".
-    pub model: String,
-}
-
-/// The `claude` command and how to authenticate it.
-#[derive(Debug, Clone)]
-pub struct Claude {
-    pub bin: PathBuf,
-    /// Added to the app's own environment; see `Claude::new`.
-    pub env: Vec<(String, String)>,
-    /// The `apiKeyHelper` command from the Claude settings, passed to `claude`.
-    pub api_key_helper: Option<String>,
-    /// Where each call is logged; see `runlog`. None logs nothing.
-    pub log: Option<PathBuf>,
-}
-
-impl Claude {
-    /// Sets `claude` up as it is in the user's terminal, which an app opened
-    /// from the Finder doesn't get: `shell_env` (the login shell's), then the
-    /// `env` block and `apiKeyHelper` of the Claude settings in `config_dir`,
-    /// which `claude` doesn't read itself here (see `run_in`).
-    pub fn new(bin: PathBuf, shell_env: Vec<(String, String)>, config_dir: &Path) -> anyhow::Result<Claude> {
-        let mut env = shell_env;
-        let mut api_key_helper: Option<String> = None;
-        // settings.local.json overrides settings.json, and settings override the shell.
-        for file in ["settings.json", "settings.local.json"] {
-            let Ok(text) = std::fs::read_to_string(config_dir.join(file)) else { continue };
-            let settings: Value =
-                serde_json::from_str(&text).with_context(|| format!("Couldn't read {}", config_dir.join(file).display()))?;
-            for (name, value) in settings.get("env").and_then(Value::as_object).into_iter().flatten() {
-                let value = match value {
-                    Value::String(s) => s.clone(),
-                    other => other.to_string(),
-                };
-                env.push((name.clone(), value));
-            }
-            if let Some(h) = settings.get("apiKeyHelper").and_then(Value::as_str) {
-                api_key_helper = Some(h.to_string());
-            }
-        }
-        Ok(Claude { bin, env, api_key_helper, log: None })
-    }
-
-    /// Whether the settings or shell name credentials of their own: an API
-    /// key, a token (an LLM gateway such as LiteLLM), a key helper, or a
-    /// cloud provider. A signed-in `claude` would use its sign-in instead, so
-    /// these run it in `--bare` mode, which uses only what's configured.
-    pub fn configured_credentials(&self) -> bool {
-        let value = |name: &str| self.env.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
-        let set = |name: &str| value(name).is_some_and(|v| !v.is_empty());
-        let on = |name: &str| value(name).is_some_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"));
-        self.api_key_helper.is_some()
-            || set("ANTHROPIC_API_KEY")
-            || set("ANTHROPIC_AUTH_TOKEN")
-            || on("CLAUDE_CODE_USE_BEDROCK")
-            || on("CLAUDE_CODE_USE_VERTEX")
-            || on("CLAUDE_CODE_USE_FOUNDRY")
-    }
-}
-
-/// Runs `claude -p` once. `input` (the transcript) is written to stdin;
-/// `cancel` kills the process.
-pub fn run_claude(claude: &Claude, system: &str, input: &str, schema: &Value, cancel: &Arc<AtomicBool>) -> anyhow::Result<ClaudeOutput> {
-    run_claude_model(claude, MODEL, system, input, schema, cancel)
-}
-
-/// `run_claude` with another model alias or name, such as "sonnet" for reports.
-pub fn run_claude_model(claude: &Claude, model: &str, system: &str, input: &str, schema: &Value, cancel: &Arc<AtomicBool>) -> anyhow::Result<ClaudeOutput> {
-    let cwd = empty_dir()?;
-    let started = Instant::now();
-    let result = run_in(claude, model, &cwd, system, input, schema, cancel);
-    let _ = std::fs::remove_dir_all(&cwd);
-    if let Some(log) = &claude.log {
-        let took = format!("{:.1}s", started.elapsed().as_secs_f64());
-        let size = input.chars().count();
-        let line = match &result {
-            Ok(out) => format!(
-                "claude --model {model}: answered in {took} as {}, {size} characters in\nreply:\n{}",
-                out.model,
-                runlog::head(&serde_json::to_string_pretty(&out.structured).unwrap_or_default(), runlog::MAX_REPLY)
-            ),
-            Err(e) if is_cancelled(e) => format!("claude --model {model}: cancelled after {took}"),
-            Err(e) => format!("claude --model {model}: FAILED after {took}, {size} characters in\n{e:#}"),
-        };
-        runlog::append(log, &line);
-    }
-    result
-}
-
-/// A new empty folder, so `claude` finds no CLAUDE.md or project settings.
-fn empty_dir() -> anyhow::Result<PathBuf> {
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!("sp-claude-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir)
-}
-
-fn run_in(claude: &Claude, model: &str, cwd: &Path, system: &str, input: &str, schema: &Value, cancel: &Arc<AtomicBool>) -> anyhow::Result<ClaudeOutput> {
-    use std::os::unix::process::CommandExt;
-    let bin = &claude.bin;
-    let mut child = Command::new(bin)
-        .envs(claude.env.iter().cloned())
-        // A group of its own, so cancelling stops anything it started too.
-        .process_group(0)
-        .current_dir(cwd)
-        .args(["-p", "--model", model, "--output-format", "json"])
-        .args(["--json-schema", &schema.to_string()])
-        .args(["--tools", "", "--setting-sources", ""])
-        .args(["--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"])
-        .args(["--system-prompt", system])
-        .args(if claude.configured_credentials() { vec!["--bare"] } else { vec![] })
-        .args(match &claude.api_key_helper {
-            Some(helper) => vec!["--settings".to_string(), json!({ "apiKeyHelper": helper }).to_string()],
-            None => vec![],
-        })
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .with_context(|| format!("Couldn't run {}", bin.display()))?;
-
-    // Each pipe gets its own thread so a full one can't stall the others.
-    let mut stdin = child.stdin.take().expect("piped");
-    let input = input.to_string();
-    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
-    let mut stdout = child.stdout.take().expect("piped");
-    let reader = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        stdout.read_to_end(&mut out).map(|_| out)
-    });
-    let mut stderr = child.stderr.take().expect("piped");
-    let err_reader = std::thread::spawn(move || {
-        let mut out = String::new();
-        let _ = stderr.read_to_string(&mut out);
-        out
-    });
-
-    let started = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if cancel.load(Ordering::SeqCst) || started.elapsed() > TIMEOUT {
-            // The shell's own kill, in the one spelling dash and bash both read as a negative
-            // group id. procps-ng 4.0.2's /bin/kill reads `-KILL -<pgid>` as a signal to process
-            // group 9, which killed whatever unrelated process led that group.
-            let _ = Command::new("/bin/sh").args(["-c", "kill -s KILL -- \"-$1\"", "sh", &child.id().to_string()]).status();
-            let _ = child.kill();
-            let _ = child.wait();
-            if cancel.load(Ordering::SeqCst) {
-                return Err(Cancelled.into());
-            }
-            bail!("claude didn't answer within {} minutes", TIMEOUT.as_secs() / 60);
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    };
-    let _ = writer.join();
-    let stdout = reader.join().map_err(|_| anyhow!("Couldn't read claude's output"))??;
-    let stderr = err_reader.join().unwrap_or_default();
-
-    // The first line of each error is what the app shows; the rest, claude's
-    // own output, goes to the log.
-    let output = |stdout: &[u8]| {
-        let mut out = String::new();
-        if !stderr.trim().is_empty() {
-            out.push_str(&format!("\nstderr:\n{}", runlog::tail(&stderr, runlog::MAX_OUTPUT)));
-        }
-        let stdout = String::from_utf8_lossy(stdout);
-        if !stdout.trim().is_empty() {
-            out.push_str(&format!("\nstdout:\n{}", runlog::tail(&stdout, runlog::MAX_OUTPUT)));
-        }
-        out
-    };
-    let reply: Value = serde_json::from_slice(&stdout).map_err(|_| {
-        let detail = stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("no output");
-        anyhow!("claude failed ({status}): {detail}{}", output(&stdout))
-    })?;
-    if reply.get("is_error").and_then(Value::as_bool) == Some(true) {
-        let message = reply.get("result").and_then(Value::as_str).unwrap_or("unknown error");
-        bail!("claude reported an error: {message}{}", output(&stdout));
-    }
-    let structured = reply
-        .get("structured_output")
-        .filter(|v| !v.is_null())
-        .cloned()
-        .ok_or_else(|| anyhow!("claude's reply didn't match the expected format{}", output(&stdout)))?;
-    let model = reply
-        .get("modelUsage")
-        .and_then(Value::as_object)
-        .and_then(|m| m.keys().next().cloned())
-        .unwrap_or_else(|| model.to_string());
-    Ok(ClaudeOutput { structured, model })
-}
 
 /// What the model suggested for one session, checked against its transcript.
 #[derive(Debug, Clone)]
@@ -261,10 +33,18 @@ pub struct Suggestion {
 }
 
 /// One call to the model: system prompt, input, JSON schema.
-pub type Ask<'a> = dyn FnMut(&str, &str, &Value) -> anyhow::Result<ClaudeOutput> + 'a;
+pub type Ask<'a> = dyn FnMut(&str, &str, &Value) -> anyhow::Result<Reply> + 'a;
 
-/// About 100k tokens of transcript per call, well inside Haiku's context.
-const CHUNK_CHARS: usize = 400_000;
+/// The transcript characters sent per call for a model with `context_window` tokens: about
+/// half the window at 4 characters a token (400k characters for 200k tokens). The rest is
+/// left for the instructions, the context section, the reply, and tokenizers that count
+/// more tokens per character.
+pub fn chunk_chars(context_window: u64) -> usize {
+    (context_window as usize).saturating_mul(2).max(MIN_CHUNK_CHARS)
+}
+
+/// A few events, so even a tiny window makes progress.
+const MIN_CHUNK_CHARS: usize = 8_000;
 /// Long tool output and reasoning are cut to this many characters each.
 const EVENT_CHARS: usize = 2_000;
 const MAX_NOTE: usize = 2_000;
@@ -385,7 +165,8 @@ pub fn revision(events: &[Event]) -> String {
 }
 
 /// One document's limit, and the section's: enough for real instruction
-/// files and skills, without letting them crowd out the transcript.
+/// files and skills, without letting them crowd out the transcript. With a
+/// small context window the section gets a quarter of a part's size instead.
 const CONTEXT_DOC_CHARS: usize = 20_000;
 const CONTEXT_CHARS: usize = 60_000;
 
@@ -403,7 +184,7 @@ fn context_head(e: &Event) -> Option<String> {
 /// definitions, MCP server instructions), each document once, ahead of the
 /// transcript, between markers that say it was addressed to the agent. Each
 /// keeps its anchor so an annotation can cite it.
-fn context_section(events: &[Event]) -> String {
+fn context_section(events: &[Event], max_chars: usize) -> String {
     let mut out = String::new();
     let mut used = 0;
     let mut left_out: Vec<String> = Vec::new();
@@ -415,7 +196,7 @@ fn context_section(events: &[Event]) -> String {
         }
         let block = format!("{head}\n  {}\n", text.replace('\n', "\n  "));
         let size = block.chars().count();
-        if used + size > CONTEXT_CHARS {
+        if used + size > max_chars {
             left_out.push(head);
         } else {
             used += size;
@@ -471,15 +252,16 @@ fn render(e: &Event) -> Option<String> {
     Some(format!("{head} {text}\n"))
 }
 
-pub fn generate(events: &[Event], focus: Option<&str>, ask: &mut Ask, progress: &mut dyn FnMut(usize, usize)) -> anyhow::Result<Generated> {
-    generate_in_chunks(events, focus, CHUNK_CHARS, ask, progress)
+/// Analyzes `events` with a model whose context window is `context_window` tokens.
+pub fn generate(events: &[Event], focus: Option<&str>, context_window: u64, ask: &mut Ask, progress: &mut dyn FnMut(usize, usize)) -> anyhow::Result<Generated> {
+    generate_in_chunks(events, focus, chunk_chars(context_window), ask, progress)
 }
 
 /// Asks the model about the transcript in parts of about `chunk_chars`
 /// characters; with more than one part, a last call merges their metadata.
 pub fn generate_in_chunks(events: &[Event], focus: Option<&str>, chunk_chars: usize, ask: &mut Ask, progress: &mut dyn FnMut(usize, usize)) -> anyhow::Result<Generated> {
     let system = with_focus(SYSTEM, focus, DEFAULT_FOCUS);
-    let context = context_section(events);
+    let context = context_section(events, CONTEXT_CHARS.min(chunk_chars / 4));
     let mut chunks: Vec<String> = vec![String::new()];
     for line in events.iter().filter_map(render) {
         let current = chunks.last_mut().expect("never empty");

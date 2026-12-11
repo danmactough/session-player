@@ -7,6 +7,8 @@ import type {
   Job,
   LatestVerdict,
   LibraryError,
+  ModelBackend,
+  ModelList,
   Annotation,
   NoteSummary,
   CitedAnnotation,
@@ -127,6 +129,9 @@ export const api = {
     call<string>("generate_notes", { key, path, branch: branch ?? null, focus: focus ?? null }),
   /** The built-in focus text for Analyze and for reports. */
   defaultPrompts: () => call<{ analyze: string; report: string }>("default_prompts"),
+  /** Whether a model backend can run on the server's machine, its default models and the models it lists. */
+  /** With no `backend`, lists the one Analyze uses now: the one picked in Settings, else the first installed. */
+  listModels: (backend?: ModelBackend) => call<ModelList>("list_models", { backend: backend ?? null }),
   cancelGenerate: (key: string) => call<void>("cancel_generate", { key }),
   generating: () => call<string[]>("generating"),
   /** Resolves to the metadata as saved, or null when every field was empty. */

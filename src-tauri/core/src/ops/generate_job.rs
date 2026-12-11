@@ -5,8 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Ctx, DeviceId, GenerateDone, GenerateProgress, JobId, JobKind, JobState, OpError, Progress, PushedEvent, first_line, focus_label, sessions};
-use crate::generate::{self, Claude, Generated};
+use super::{Ctx, DeviceId, ModelChoice, GenerateDone, GenerateProgress, JobId, JobKind, JobState, OpError, Progress, PushedEvent, first_line, focus_label, sessions};
+use crate::generate::{self, Generated};
+use crate::llm::{self, Backend, Task};
 use crate::{index, reports, runlog};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -60,8 +61,9 @@ pub(super) fn generate_notes(ctx: &Arc<Ctx>, _device: &DeviceId, req: &GenerateN
     std::thread::spawn(move || {
         let running = Running { ctx: ctx.clone(), key: req.key.clone(), job: job.clone() };
         let key = req.key.clone();
-        let result = ctx.claude().and_then(|claude| {
-            analyze_session(&ctx, &AnalyzeSession { claude: &claude, key: &key, path: &req.path, branch: req.branch.as_deref(), focus: req.focus.as_deref(), cancel: &cancel }, &mut |done, total| {
+        let result = ctx.backend().and_then(|backend| {
+            let model = ctx.model_choice(&*backend, Task::Analyze, None)?;
+            analyze_session(&ctx, &AnalyzeSession { backend: &*backend, model: &model, key: &key, path: &req.path, branch: req.branch.as_deref(), focus: req.focus.as_deref(), cancel: &cancel }, &mut |done, total| {
                 ctx.jobs.progress(&job, Progress { done, total });
                 ctx.publish(PushedEvent::GenerateProgress(GenerateProgress { key: key.clone(), done, total }));
             })
@@ -69,7 +71,7 @@ pub(super) fn generate_notes(ctx: &Arc<Ctx>, _device: &DeviceId, req: &GenerateN
         running.free();
         let (done, state) = match result {
             Ok(generated) => (GenerateDone { key, error: None, cancelled: false, rejected: generated.rejected }, JobState::Finished),
-            Err(e) if generate::is_cancelled(&e) => (GenerateDone { key, error: None, cancelled: true, rejected: 0 }, JobState::Cancelled),
+            Err(e) if llm::is_cancelled(&e) => (GenerateDone { key, error: None, cancelled: true, rejected: 0 }, JobState::Cancelled),
             Err(e) => (GenerateDone { key, error: Some(first_line(&e)), cancelled: false, rejected: 0 }, JobState::Failed),
         };
         let error = done.error.clone();
@@ -109,7 +111,8 @@ impl Drop for Running {
 }
 
 pub(super) struct AnalyzeSession<'a> {
-    pub claude: &'a Claude,
+    pub backend: &'a dyn Backend,
+    pub model: &'a ModelChoice,
     pub key: &'a str,
     pub path: &'a str,
     pub branch: Option<&'a str>,
@@ -122,8 +125,10 @@ pub(super) fn analyze_session(ctx: &Ctx, s: &AnalyzeSession, progress: &mut dyn 
     let log = ctx.analyze_log();
     let result = (|| {
         let events = sessions::session_events(s.path, s.branch)?;
-        let mut ask = |system: &str, input: &str, schema: &serde_json::Value| generate::run_claude(s.claude, system, input, schema, s.cancel);
-        let generated = generate::generate(&events, s.focus, &mut ask, progress)?;
+        let mut ask = |system: &str, input: &str, schema: &serde_json::Value| {
+            llm::ask(s.backend, Some(&log), &llm::Call { model: &s.model.model, system, input, schema, cancel: s.cancel })
+        };
+        let generated = generate::generate(&events, s.focus, s.model.context_window, &mut ask, progress)?;
         let conn = index::open(&ctx.paths.db)?;
         generate::apply(&conn, s.key, &generated, &events)?;
         Ok(generated)
@@ -143,7 +148,7 @@ pub(super) fn analyze_session(ctx: &Ctx, s: &AnalyzeSession, progress: &mut dyn 
             }
             runlog::append(&log, &format!("Analyze {key} done: {summary}"));
         }
-        Err(e) if generate::is_cancelled(e) => runlog::append(&log, &format!("Analyze {key} cancelled")),
+        Err(e) if llm::is_cancelled(e) => runlog::append(&log, &format!("Analyze {key} cancelled")),
         Err(e) => runlog::append(&log, &format!("Analyze {key} FAILED: {e:#}")),
     }
     result

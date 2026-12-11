@@ -27,7 +27,7 @@ impl ClaudeCli {
         let bin = super::find_bin("claude", &[home.join(".local/bin/claude"), home.join(".claude/local/claude")])
             .context("Couldn't find the claude command. Install Claude Code and sign in, then try again.")?;
         let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".claude"));
-        ClaudeCli::new(bin, std::env::vars().collect(), &config_dir)
+        ClaudeCli::new(bin, super::agent_env(home), &config_dir)
     }
 
     /// Sets `claude` up as it is in the user's terminal, which an app opened

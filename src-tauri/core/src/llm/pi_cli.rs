@@ -29,7 +29,7 @@ impl PiCli {
     pub fn find(home: &Path) -> anyhow::Result<PiCli> {
         let bin = super::find_bin("pi", &[home.join(".local/bin/pi"), home.join(".npm-global/bin/pi")])
             .context("Couldn't find the pi command. Install pi and set up a model provider, then try again.")?;
-        Ok(PiCli { bin, env: std::env::vars().collect() })
+        Ok(PiCli { bin, env: super::agent_env(home) })
     }
 
     fn run(&self, call: &Call, system: &str) -> anyhow::Result<(String, String)> {

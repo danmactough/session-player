@@ -49,9 +49,9 @@ pub struct CodexCli {
 impl CodexCli {
     /// The installed `codex`, with this process's environment.
     pub fn find(home: &Path) -> anyhow::Result<CodexCli> {
-        let bin = super::find_bin("codex", &[home.join(".local/bin/codex"), home.join(".codex/bin/codex")])
+        let bin = super::find_bin("codex", &[home.join(".local/bin/codex"), home.join(".codex/bin/codex"), home.join(".npm-global/bin/codex")])
             .context("Couldn't find the codex command. Install Codex and sign in, then try again.")?;
-        Ok(CodexCli { bin, env: std::env::vars().collect() })
+        Ok(CodexCli { bin, env: super::agent_env(home) })
     }
 }
 

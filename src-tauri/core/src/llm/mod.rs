@@ -139,8 +139,36 @@ pub fn ask(backend: &dyn Backend, log: Option<&Path>, call: &Call) -> anyhow::Re
 /// The first `name` on PATH, else the first of `fallbacks` that exists. An app opened from
 /// the Finder gets a short PATH, so the install folders are checked too.
 pub fn find_bin(name: &str, fallbacks: &[PathBuf]) -> Option<PathBuf> {
-    let on_path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).map(|d| d.join(name)).collect()).unwrap_or_default();
+    let path = agent_path(&dirs::home_dir().unwrap_or_default(), std::env::var_os("PATH").as_deref());
+    let on_path: Vec<PathBuf> = std::env::split_paths(&path).map(|d| d.join(name)).collect();
     on_path.into_iter().chain(fallbacks.iter().cloned()).find(|p| p.is_file())
+}
+
+/// Add common user and package-manager installation directories for processes
+/// started without a terminal's PATH.
+pub fn agent_path(home: &Path, current: Option<&std::ffi::OsStr>) -> std::ffi::OsString {
+    let mut paths: Vec<PathBuf> = current.map(std::env::split_paths).into_iter().flatten().collect();
+    for path in [
+        home.join(".local/bin"),
+        home.join(".npm-global/bin"),
+        home.join(".fnm/aliases/default/bin"),
+        home.join(".volta/bin"),
+        home.join(".asdf/shims"),
+        home.join(".local/share/mise/shims"),
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/usr/bin"),
+        PathBuf::from("/bin"),
+    ] {
+        if !paths.contains(&path) { paths.push(path); }
+    }
+    std::env::join_paths(paths).unwrap_or_default()
+}
+
+fn agent_env(home: &Path) -> Vec<(String, String)> {
+    let mut env: Vec<_> = std::env::vars().filter(|(key, _)| key != "PATH").collect();
+    env.push(("PATH".into(), agent_path(home, std::env::var_os("PATH").as_deref()).to_string_lossy().into_owned()));
+    env
 }
 
 /// "claude --model haiku", or "pi with its default model" when no model is named.

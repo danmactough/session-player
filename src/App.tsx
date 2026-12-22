@@ -36,7 +36,7 @@ import { applyTheme, storedTheme, type Theme } from "./lib/theme";
 import { ProjectNav, type ProjectSummary } from "./components/ProjectNav";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { useUpdater } from "./lib/useUpdater";
-import { ancestors, branchChildren, branchRows, branchSourcePath, buildTree, hiddenRows, type ListRow } from "./lib/tree";
+import { ancestors, branchChildren, branchRows, branchSourcePath, buildTree, groupRuns, hiddenRows, sortSessions, type ListRow } from "./lib/tree";
 
 const ALL_SOURCES: Source[] = ["claude", "codex", "pi"];
 const NO_PICKS = new Set<string>();
@@ -663,31 +663,17 @@ export default function App() {
       };
       return [...out].sort((a, b) => rank(a) - rank(b) || (b.updated_at ?? 0) - (a.updated_at ?? 0));
     }
-    const sorted = [...out];
-    switch (p.sort) {
-      case "recent":
-        sorted.sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0));
-        break;
-      case "oldest":
-        sorted.sort((a, b) => (a.started_at ?? 0) - (b.started_at ?? 0));
-        break;
-      case "longest":
-        sorted.sort((a, b) => b.user_turns - a.user_turns || b.tool_calls - a.tool_calls);
-        break;
-      case "tokens":
-        sorted.sort((a, b) => b.output_tokens + b.input_tokens - (a.output_tokens + a.input_tokens));
-        break;
-    }
-    return sorted;
+    return sortSessions(out, p.sort);
   }, [base, filtered, scoped, inSelection, p.sort, query, hits, matchesQuery]);
 
   // Search results stay flat; browsing nests children under their session.
+  const runs = useMemo(() => groupRuns(searching ? [] : list), [list, searching]);
   const rows = useMemo<ListRow[]>(
     () =>
       searching
         ? list.map((s) => ({ s, depth: 0, childCount: 0, childSummary: "", expanded: false }))
-        : buildTree(list, expanded),
-    [list, searching, expanded],
+        : buildTree(list, expanded, runs),
+    [list, searching, expanded, runs],
   );
 
   // The transcript always shows the Transcripts view's session, even while another view covers it.
@@ -698,9 +684,11 @@ export default function App() {
   useEffect(() => {
     if (!p.selected) return;
     const up = ancestors(p.selected, allRows);
+    const lead = runs.parents.get(up.at(-1) ?? p.selected);
+    if (lead) up.push(lead);
     if (up.some((a) => !expanded.has(a))) setExpanded((e) => new Set([...e, ...up]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.selected, allRows]);
+  }, [p.selected, allRows, runs]);
 
   const toggleExpanded = useCallback((path: string) => {
     setExpanded((e) => {

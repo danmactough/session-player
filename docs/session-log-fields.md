@@ -9,7 +9,7 @@ What each agent writes to its session logs, matched across agents, and what Sess
 | Agent | Based on |
 |---|---|
 | Claude Code | Local logs written by versions 2.1.330 to 2.1.340. Claude Code has no published schema, so rare fields can be missing. |
-| Codex | The `rust-v0.174.0` source (`codex-rs/protocol`, `codex-rs/history`, `codex-rs/rollout`) and an example log from 0.143.0. |
+| Codex | The `rust-v0.174.0` source (`codex-rs/protocol`, `codex-rs/history`, `codex-rs/rollout`) and logs from 0.143.0, 0.174.0 and 0.177.4. |
 | pi | The 1.8.0 type definitions (`session-manager.d.ts`, `messages.d.ts`, `pi-ai/dist/types.d.ts`) and an example log. |
 
 Free-form contents, such as a tool's arguments or a per-tool result object, are listed as one field. Codex logs may be compressed (`.jsonl.zst`). Codex's `history_mode` is `legacy` or `paginated`; paginated logs also save `item_completed` events.
@@ -76,6 +76,9 @@ Update this file when an agent adds, renames or changes a field, and when the pa
 | `content[].thinking` | `reasoning.summary`<br>`reasoning.content` | `content[].thinking` | Reasoning text. Codex has a summary and optional raw text. | **Used**. Thinking event (Codex: summary only) |
 | `content[].signature`<br>`thinkingDisplay` | `reasoning.encrypted_content` | `content[].thinkingSignature, redacted, thoughtSignature` | Opaque or redacted reasoning data. | **Not used**. — |
 | `isMeta` | `role developer`<br>`injected prefixes in user text` | `custom_message.display` | Hidden from the user. | **Used**. Hidden for all three |
+| `frame-link.frameUrl, artifactCount` | — | — | Link to the Claude artifact frame and number of artifacts. | **Not used**. — |
+| `system compact_boundary.compactMetadata` | — | — | Compaction trigger and token counts. | **Not used**. — |
+| `isVisibleInTranscriptOnly`<br>`repeatsCompactSummary` | — | — | Transcript-only visibility and repeated compaction summary flags. | **Not used**. — |
 | `isCompactSummary`<br>`system compact_boundary` | `compacted.message` | `compaction.summary` | History was summarized. | **Used**. Compaction event |
 | — | `compacted.replacement_history, retained_context, guardian_history, mcp_resource_origins, window_number, first/previous/window ids, compaction_response_id, latest_token_usage_record, resume_metadata`<br>`compaction, context_compaction, compaction_trigger items` | `compaction.firstKeptEntryId, tokensBefore, details, fromHook, systemMessage, usage` | Details of what was kept after compaction. | **Not used**. — |
 | — | — | `context_edit.targetId, replacement` | Later removes or replaces an entry in model context. | **Not used**. — (original is shown) |

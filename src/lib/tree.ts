@@ -1,12 +1,12 @@
-import type { SessionRow } from "../types";
+import type { SessionRow, SortKey } from "../types";
 
 export type ChildKind = "subagent" | "fork" | "branch";
 
 export interface ListRow {
   s: SessionRow;
   depth: number;
-  kind?: ChildKind;
-  /** Direct children (subagents, forks, branches), shown or not. */
+  kind?: ChildKind | "related run";
+  /** Direct children and related runs, shown or not. */
   childCount: number;
   childSummary: string;
   expanded: boolean;
@@ -71,12 +71,54 @@ function summarize(children: SessionRow[]): string {
     .join(" · ");
 }
 
+export function sortSessions(sessions: SessionRow[], sort: SortKey): SessionRow[] {
+  return [...sessions].sort((a, b) => {
+    const recent = (b.updated_at ?? 0) - (a.updated_at ?? 0);
+    switch (sort) {
+      case "recent":
+        return recent;
+      case "oldest":
+        return (a.started_at ?? 0) - (b.started_at ?? 0) || recent;
+      case "longest":
+        return b.user_turns - a.user_turns || b.tool_calls - a.tool_calls || recent;
+      case "tokens":
+        return b.output_tokens + b.input_tokens - (a.output_tokens + a.input_tokens) || recent;
+    }
+  });
+}
+
+/** The first run in list order leads the group. These links apply only to the list. */
+export function groupRuns(sessions: SessionRow[]) {
+  const groups = new Map<string, SessionRow[]>();
+  for (const s of sessions) {
+    if (s.parent_id || s.is_subagent || s.branch_of || s.user_turns !== 1 || !s.first_prompt) continue;
+    const prompt = s.first_prompt.trim();
+    if (!prompt) continue;
+    // The index keeps only the first 2,000 characters. A common prefix isn't a match.
+    if (s.first_prompt.length >= 2000 && Array.from(s.first_prompt).length >= 2000) continue;
+    const key = JSON.stringify([origin(s), s.source, s.project, s.entrypoint, prompt]);
+    const runs = groups.get(key) ?? [];
+    runs.push(s);
+    groups.set(key, runs);
+  }
+
+  const parents = new Map<string, string>();
+  const history = new Map<string, SessionRow[]>();
+  for (const runs of groups.values()) {
+    if (runs.length < 2) continue;
+    const [lead, ...related] = runs;
+    history.set(lead.path, related);
+    for (const run of related) parents.set(run.path, lead.path);
+  }
+  return { parents, history };
+}
+
 /**
  * Nests subagent and fork sessions under the session that started them, and
  * pi branches under their session, keeping the order of `sessions` for the
  * top level. A child whose parent is not in `sessions` stays at the top level.
  */
-export function buildTree(sessions: SessionRow[], expanded: Set<string>): ListRow[] {
+export function buildTree(sessions: SessionRow[], expanded: Set<string>, runs = groupRuns(sessions)): ListRow[] {
   const byId = new Map(sessions.map((s) => [idKey(s), s]));
   const kids = new Map<string, SessionRow[]>();
   const roots: SessionRow[] = [];
@@ -101,19 +143,22 @@ export function buildTree(sessions: SessionRow[], expanded: Set<string>): ListRo
       ...branchChildren(s, s.branch_of ? byPath.get(s.branch_of) : undefined),
       ...(s.branch_of ? [] : (kids.get(idKey(s)) ?? []).sort((a, b) => (a.started_at ?? 0) - (b.started_at ?? 0))),
     ];
+    const related = runs.history.get(s.path) ?? [];
+    const history = related.length ? `${related.length} related run${related.length === 1 ? "" : "s"}` : "";
     const open = expanded.has(s.path);
     out.push({
       s,
       depth,
-      kind: depth ? childKind(s) : undefined,
-      childCount: children.length,
-      childSummary: summarize(children),
+      kind: runs.parents.has(s.path) ? "related run" : depth ? childKind(s) : undefined,
+      childCount: children.length + related.length,
+      childSummary: [summarize(children), history].filter(Boolean).join(" · "),
       expanded: open,
     });
     if (!open) return;
     for (const c of children) visit(c, depth + 1);
+    for (const run of related) visit(run, depth + 1);
   };
-  for (const r of roots) visit(r, 0);
+  for (const r of roots) if (!runs.parents.has(r.path)) visit(r, 0);
   return out;
 }
 

@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import type { Source } from "../types";
+import type { Routine, Source } from "../types";
 import { basename, dirname, tildify } from "../lib/format";
 import { useScrollAnchor } from "../lib/useScrollAnchor";
 import { ContextMenu } from "./ContextMenu";
 
 export interface ProjectSummary {
   project: string;
+  routine?: Routine;
   count: number;
   latest: number;
   sources: Set<Source>;
@@ -193,11 +194,11 @@ export function ProjectNav({ projects, total, selected, onSelect, onHide, onMove
               }
               clickProject(x.project, e);
             }}
-            title={tildify(x.project)}
+            title={x.routine ? `${x.routine.name} · ${tildify(x.routine.project)}` : tildify(x.project)}
           >
             <span className="proj-name">
-              {basename(x.project)}
-              <span className="proj-dir">{dirname(x.project)}</span>
+              {x.routine?.name ?? basename(x.project)}
+              <span className="proj-dir">{x.routine ? `Routine · ${basename(x.routine.project)}` : dirname(x.project)}</span>
             </span>
             <span className="proj-dots">
               {SOURCES.filter((s) => x.sources.has(s)).map((s) => (
@@ -214,7 +215,9 @@ export function ProjectNav({ projects, total, selected, onSelect, onHide, onMove
           y={menu.y}
           label="Project actions"
           items={[
-            { label: "Move to project", title: "Merge this project into another one", choose: () => onMove(menu.project) },
+            ...(projects.find((x) => x.project === menu.project)?.routine ? [] : [
+              { label: "Move to project", title: "Merge this project into another one", choose: () => onMove(menu.project) },
+            ]),
             { label: "Hide", title: "Hide this project and its sessions (unhide in Settings)", choose: () => onHide(menu.project) },
           ]}
           onClose={() => setMenu(null)}

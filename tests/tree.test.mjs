@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildTree, hiddenRows, sortSessions } from "../src/lib/tree.ts";
+import { buildTree, findRoutines, hiddenRows } from "../src/lib/tree.ts";
 
 function session(path, started_at, fields = {}) {
   return {
@@ -10,37 +10,31 @@ function session(path, started_at, fields = {}) {
   };
 }
 
-test("all related runs follow the selected list order, including score tiebreakers", () => {
-  const sessions = [
-    session("a", 1, { tool_calls: 2 }),
-    session("c", 3, { input_tokens: 9 }),
-    session("b", 2, { output_tokens: 9 }),
-    session("d", 4, { tool_calls: 2 }),
-    session("f", 6),
-    session("e", 5),
-  ];
-  for (const [sort, order] of Object.entries({
-    recent: "fedcba", oldest: "abcdef", longest: "dafecb", tokens: "cbfeda",
-  })) {
-    const sorted = sortSessions(sessions, sort);
-    const collapsed = buildTree(sorted, new Set());
-    assert.equal(collapsed.length, 1);
-    assert.equal(collapsed[0].childSummary, "5 related runs");
-    const rows = buildTree(sorted, new Set([order[0]]));
-    assert.deepEqual(rows.map(r => r.s.path), [...order], sort);
-    assert.ok(rows.slice(1).every(r => r.kind === "related run"));
-  }
+test("a routine has a stable sidebar entry and one independent session per run", () => {
+  const runs = Array.from({ length: 6 }, (_, i) => session(String(i), i));
+  const other = session("other", 7, { first_prompt: "Review the checkout" });
+  const { byId, byPath } = findRoutines([other, ...runs]);
+  assert.equal(byId.size, 1);
+  const routine = byPath.get("0");
+  assert.equal(routine.name, runs[0].first_prompt);
+  assert.equal(routine.project, "/app");
+  assert.equal(routine.id, findRoutines([runs[1], runs[0]]).byPath.get("1").id);
+  assert.equal(byPath.has(other.path), false);
+  for (const run of runs) assert.equal(byPath.get(run.path), routine);
+  assert.ok(buildTree(runs, new Set()).every(row => !row.depth && !row.childCount));
 });
 
-test("run grouping preserves each run's children and independent hide behavior", () => {
+test("a routine keeps each run's descendants without creating parent links between runs", () => {
   const sessions = [
     session("latest", 3), session("fork", 4, { parent_id: "latest" }),
-    session("old", 1), session("worker", 2, { parent_id: "old", is_subagent: true }),
+    session("old", 1), session("worker", 2, { parent_id: "fork", is_subagent: true }),
   ];
-  const rows = buildTree(sessions, new Set(["latest", "old"]));
-  assert.equal(rows[0].childSummary, "1 fork · 1 related run");
-  assert.deepEqual(rows.map(r => [r.s.path, r.depth]), [["latest", 0], ["fork", 1], ["old", 1], ["worker", 2]]);
-  assert.deepEqual(hiddenRows(new Set(["latest"]), sessions), new Set(["latest", "fork"]));
+  const { byPath } = findRoutines(sessions);
+  assert.equal(byPath.size, 4);
+  assert.equal(byPath.get("worker"), byPath.get("old"));
+  const rows = buildTree(sessions, new Set(["latest", "fork"]));
+  assert.deepEqual(rows.map(r => [r.s.path, r.depth]), [["latest", 0], ["fork", 1], ["worker", 2], ["old", 0]]);
+  assert.deepEqual(hiddenRows(new Set(["latest"]), sessions), new Set(["latest", "fork", "worker"]));
 });
 
 test("unrelated or ambiguous sessions stay separate", () => {
@@ -48,10 +42,10 @@ test("unrelated or ambiguous sessions stay separate", () => {
     { project: "/other" }, { source: "codex" }, { from_bundle: true }, { entrypoint: "sdk-cli" },
     { user_turns: 2 }, { parent_id: "absent" }, { is_subagent: true }, { first_prompt: "Different" },
   ]) {
-    assert.equal(buildTree([session("a", 1), session("b", 2, fields)], new Set()).length, 2);
+    assert.equal(findRoutines([session("a", 1), session("b", 2, fields)]).byId.size, 0);
   }
   for (const first_prompt of [null, " ", "x".repeat(2000)]) {
     const sessions = ["a", "b"].map(path => session(path, 1, { first_prompt }));
-    assert.equal(buildTree(sessions, new Set()).length, 2);
+    assert.equal(findRoutines(sessions).byId.size, 0);
   }
 });

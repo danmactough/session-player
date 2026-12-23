@@ -1,12 +1,12 @@
-import type { SessionRow, SortKey } from "../types";
+import type { Routine, SessionRow } from "../types";
 
 export type ChildKind = "subagent" | "fork" | "branch";
 
 export interface ListRow {
   s: SessionRow;
   depth: number;
-  kind?: ChildKind | "related run";
-  /** Direct children and related runs, shown or not. */
+  kind?: ChildKind;
+  /** Direct children (subagents, forks, branches), shown or not. */
   childCount: number;
   childSummary: string;
   expanded: boolean;
@@ -17,6 +17,51 @@ export interface ListRow {
 const origin = (s: SessionRow) => (s.from_bundle ? "bundle" : "local");
 const idKey = (s: SessionRow) => `${origin(s)}|${s.source}|${s.native_id}`;
 const parentKey = (s: SessionRow) => (s.parent_id ? `${origin(s)}|${s.source}|${s.parent_id}` : null);
+
+/** Detect before filtering so a run stays in its routine even when it's the only visible match. */
+export function findRoutines(sessions: SessionRow[]) {
+  const groups = new Map<string, SessionRow[]>();
+  for (const s of sessions) {
+    if (s.parent_id || s.is_subagent || s.branch_of || s.user_turns !== 1 || !s.first_prompt) continue;
+    const prompt = s.first_prompt.trim();
+    if (!prompt) continue;
+    // The index keeps only the first 2,000 characters. A common prefix isn't a match.
+    if (s.first_prompt.length >= 2000 && Array.from(s.first_prompt).length >= 2000) continue;
+    const key = JSON.stringify([origin(s), s.source, s.project, s.entrypoint, prompt]);
+    const runs = groups.get(key) ?? [];
+    runs.push(s);
+    groups.set(key, runs);
+  }
+
+  const byId = new Map<string, Routine>();
+  const byPath = new Map<string, Routine>();
+  const children = new Map<string, SessionRow[]>();
+  for (const s of sessions) {
+    const parent = parentKey(s);
+    if (!parent) continue;
+    const list = children.get(parent) ?? [];
+    list.push(s);
+    children.set(parent, list);
+  }
+
+  for (const runs of groups.values()) {
+    if (runs.length < 2) continue;
+    // Anchor saved selections to the first run so preferences never contain prompt text.
+    const first = runs.reduce((a, b) => (a.started_at ?? Infinity) <= (b.started_at ?? Infinity) ? a : b);
+    const routine = {
+      id: "routine:" + idKey(first),
+      name: first.first_prompt!.trim().replace(/\s+/g, " "),
+      project: first.project,
+    };
+    byId.set(routine.id, routine);
+    for (const run of runs) {
+      if (byPath.has(run.path)) continue;
+      byPath.set(run.path, routine);
+      for (const child of children.get(idKey(run)) ?? []) runs.push(child);
+    }
+  }
+  return { byId, byPath };
+}
 
 /** One list row per alternate pi branch, opened through the parent's file. */
 export function branchRows(s: SessionRow): SessionRow[] {
@@ -71,54 +116,12 @@ function summarize(children: SessionRow[]): string {
     .join(" · ");
 }
 
-export function sortSessions(sessions: SessionRow[], sort: SortKey): SessionRow[] {
-  return [...sessions].sort((a, b) => {
-    const recent = (b.updated_at ?? 0) - (a.updated_at ?? 0);
-    switch (sort) {
-      case "recent":
-        return recent;
-      case "oldest":
-        return (a.started_at ?? 0) - (b.started_at ?? 0) || recent;
-      case "longest":
-        return b.user_turns - a.user_turns || b.tool_calls - a.tool_calls || recent;
-      case "tokens":
-        return b.output_tokens + b.input_tokens - (a.output_tokens + a.input_tokens) || recent;
-    }
-  });
-}
-
-/** The first run in list order leads the group. These links apply only to the list. */
-export function groupRuns(sessions: SessionRow[]) {
-  const groups = new Map<string, SessionRow[]>();
-  for (const s of sessions) {
-    if (s.parent_id || s.is_subagent || s.branch_of || s.user_turns !== 1 || !s.first_prompt) continue;
-    const prompt = s.first_prompt.trim();
-    if (!prompt) continue;
-    // The index keeps only the first 2,000 characters. A common prefix isn't a match.
-    if (s.first_prompt.length >= 2000 && Array.from(s.first_prompt).length >= 2000) continue;
-    const key = JSON.stringify([origin(s), s.source, s.project, s.entrypoint, prompt]);
-    const runs = groups.get(key) ?? [];
-    runs.push(s);
-    groups.set(key, runs);
-  }
-
-  const parents = new Map<string, string>();
-  const history = new Map<string, SessionRow[]>();
-  for (const runs of groups.values()) {
-    if (runs.length < 2) continue;
-    const [lead, ...related] = runs;
-    history.set(lead.path, related);
-    for (const run of related) parents.set(run.path, lead.path);
-  }
-  return { parents, history };
-}
-
 /**
  * Nests subagent and fork sessions under the session that started them, and
  * pi branches under their session, keeping the order of `sessions` for the
  * top level. A child whose parent is not in `sessions` stays at the top level.
  */
-export function buildTree(sessions: SessionRow[], expanded: Set<string>, runs = groupRuns(sessions)): ListRow[] {
+export function buildTree(sessions: SessionRow[], expanded: Set<string>): ListRow[] {
   const byId = new Map(sessions.map((s) => [idKey(s), s]));
   const kids = new Map<string, SessionRow[]>();
   const roots: SessionRow[] = [];
@@ -143,22 +146,19 @@ export function buildTree(sessions: SessionRow[], expanded: Set<string>, runs = 
       ...branchChildren(s, s.branch_of ? byPath.get(s.branch_of) : undefined),
       ...(s.branch_of ? [] : (kids.get(idKey(s)) ?? []).sort((a, b) => (a.started_at ?? 0) - (b.started_at ?? 0))),
     ];
-    const related = runs.history.get(s.path) ?? [];
-    const history = related.length ? `${related.length} related run${related.length === 1 ? "" : "s"}` : "";
     const open = expanded.has(s.path);
     out.push({
       s,
       depth,
-      kind: runs.parents.has(s.path) ? "related run" : depth ? childKind(s) : undefined,
-      childCount: children.length + related.length,
-      childSummary: [summarize(children), history].filter(Boolean).join(" · "),
+      kind: depth ? childKind(s) : undefined,
+      childCount: children.length,
+      childSummary: summarize(children),
       expanded: open,
     });
     if (!open) return;
     for (const c of children) visit(c, depth + 1);
-    for (const run of related) visit(run, depth + 1);
   };
-  for (const r of roots) if (!runs.parents.has(r.path)) visit(r, 0);
+  for (const r of roots) visit(r, 0);
   return out;
 }
 

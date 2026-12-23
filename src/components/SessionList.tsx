@@ -208,7 +208,7 @@ export function SessionList({ rows, selected, picked, onSelect, onToggle, hasCus
               ? { label: "Unhide", title: "Show this session in the lists again", choose: () => onUnhide(menu.s.path) }
               : {
                   label: "Hide",
-                  title: "Hide this session and its subagents, forks and branches (show it again with the Hidden filter)",
+                  title: `Hide this session${rows.find((r) => r.s.path === menu.s.path)?.childCount ? " and the sessions grouped under it" : ""} (show it again with the Hidden filter)`,
                   choose: () => onHide(menu.s.path),
                 },
           ]}
@@ -272,7 +272,7 @@ const Row = memo(function Row({
             {s.fork_entry ? (s.fork_turn ? ` after prompt ${s.fork_turn}` : " from the start") : ""}
           </span>
         )}
-        {showProject && !depth && <span className="sproj">{basename(s.project)}</span>}
+        {showProject && !depth && <span className="sproj">{s.routine?.name ?? basename(s.project)}</span>}
         <span>{relTime(s.updated_at)}</span>
         <span>
           {s.user_turns} {s.user_turns === 1 ? "prompt" : "prompts"}

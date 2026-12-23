@@ -1,6 +1,14 @@
+export interface Routine {
+  id: string;
+  name: string;
+  project: string;
+}
+
 export type Source = "claude" | "codex" | "pi";
 
 export interface SessionRow {
+  /** Sidebar membership only. The indexed project remains the working project. */
+  routine?: Routine;
   path: string;
   source: Source;
   native_id: string;

@@ -36,7 +36,7 @@ import { applyTheme, storedTheme, type Theme } from "./lib/theme";
 import { ProjectNav, type ProjectSummary } from "./components/ProjectNav";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { useUpdater } from "./lib/useUpdater";
-import { ancestors, branchChildren, branchRows, branchSourcePath, buildTree, groupRuns, hiddenRows, sortSessions, type ListRow } from "./lib/tree";
+import { ancestors, branchChildren, branchRows, branchSourcePath, buildTree, findRoutines, hiddenRows, type ListRow } from "./lib/tree";
 
 const ALL_SOURCES: Source[] = ["claude", "codex", "pi"];
 const NO_PICKS = new Set<string>();
@@ -95,6 +95,7 @@ const PROJECT_SORTS: { key: ProjectSort; label: string }[] = [
   { key: "za", label: "Z–A" },
   { key: "manual", label: "Manual" },
 ];
+const sidebarKey = (s: SessionRow) => s.routine?.id ?? s.project;
 const byName = (a: string, b: string) =>
   basename(a).localeCompare(basename(b), undefined, { sensitivity: "base", numeric: true }) || a.localeCompare(b);
 
@@ -447,14 +448,19 @@ export default function App() {
 
   useEffect(() => applyTheme(p.theme), [p.theme]);
 
+  const routines = useMemo(() => findRoutines(rawSessions ?? []), [rawSessions]);
+  const projectName = (id: string) => routines.byId.get(id)?.name ?? basename(id);
+  const selectedRoutine = p.projects.length === 1 ? routines.byId.get(p.projects[0]) : undefined;
+
   // Folding the error setting in here keeps every count, badge and filter consistent.
   const sessions = useMemo(
     () => rawSessions?.map((s) => ({
       ...s,
+      routine: routines.byPath.get(s.path),
       title: sessionNames[sessionKey(s)] || s.title,
       error_count: s.error_count + (p.countExits ? s.exit_count : 0),
     })) ?? null,
-    [rawSessions, p.countExits, sessionNames],
+    [rawSessions, routines, p.countExits, sessionNames],
   );
 
   const saveSessionName = async (s: SessionRow, name: string | null) => {
@@ -501,7 +507,7 @@ export default function App() {
     () =>
       (sessions ?? []).filter(
         (s) =>
-          !hiddenSet.has(s.project) &&
+          !hiddenSet.has(sidebarKey(s)) &&
           p.sources.includes(s.source) &&
           isShown(s) &&
           (!p.errorsOnly || s.error_count > 0) &&
@@ -513,20 +519,21 @@ export default function App() {
   const projects = useMemo(() => {
     const m = new Map<string, ProjectSummary>();
     for (const s of base) {
-      const e = m.get(s.project) ?? { project: s.project, count: 0, latest: 0, sources: new Set<Source>() };
+      const project = sidebarKey(s);
+      const e = m.get(project) ?? { project, routine: s.routine, count: 0, latest: 0, sources: new Set<Source>() };
       e.count++;
       e.latest = Math.max(e.latest, s.updated_at ?? 0);
       e.sources.add(s.source);
-      m.set(s.project, e);
+      m.set(project, e);
     }
     const out = [...m.values()].sort((a, b) => b.latest - a.latest);
     switch (p.projectSort) {
       case "stale":
         return out.reverse();
       case "az":
-        return out.sort((a, b) => byName(a.project, b.project));
+        return out.sort((a, b) => byName(a.routine?.name ?? a.project, b.routine?.name ?? b.project));
       case "za":
-        return out.sort((a, b) => byName(b.project, a.project));
+        return out.sort((a, b) => byName(b.routine?.name ?? b.project, a.routine?.name ?? a.project));
       case "manual": {
         // Projects not yet placed by hand go first, newest first, so new work is easy to find.
         const pos = new Map(p.projectOrder.map((x, i) => [x, i]));
@@ -538,9 +545,9 @@ export default function App() {
 
   const hiddenProjects = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const s of sessions ?? []) if (hiddenSet.has(s.project)) counts.set(s.project, (counts.get(s.project) ?? 0) + 1);
-    return [...p.hiddenProjects].sort(byName).map((project) => ({ project, count: counts.get(project) ?? 0 }));
-  }, [sessions, hiddenSet, p.hiddenProjects]);
+    for (const s of sessions ?? []) if (hiddenSet.has(sidebarKey(s))) counts.set(sidebarKey(s), (counts.get(sidebarKey(s)) ?? 0) + 1);
+    return [...p.hiddenProjects].sort(byName).map((project) => ({ project, routine: routines.byId.get(project)?.name, count: counts.get(project) ?? 0 }));
+  }, [sessions, hiddenSet, p.hiddenProjects, routines]);
 
   const hideProject = useCallback(
     (project: string) =>
@@ -595,24 +602,33 @@ export default function App() {
 
   const filterText = projectFilter.trim().toLowerCase();
   const visibleProjects = useMemo(
-    () => (filterText ? projects.filter((x) => x.project.toLowerCase().includes(filterText)) : projects),
+    () => (filterText ? projects.filter((x) => (x.routine?.name ?? x.project).toLowerCase().includes(filterText)) : projects),
     [projects, filterText],
   );
   // "All projects" means the projects the filter box lets through.
   const filtered = useMemo(
-    () => (filterText ? base.filter((s) => s.project.toLowerCase().includes(filterText)) : base),
+    () => (filterText ? base.filter((s) => (s.routine?.name ?? s.project).toLowerCase().includes(filterText)) : base),
     [base, filterText],
   );
 
   const searching = query.trim() !== "";
+  const browsingProjects = view === "transcripts" && !searching && !filterText;
+  const browseList = useMemo(
+    () => browsingProjects ? filtered.filter((s) => !s.routine) : filtered,
+    [filtered, browsingProjects],
+  );
+  const routineCount = visibleProjects.filter((x) => x.routine).length;
+  const projectCount = visibleProjects.length - routineCount;
+  const scopeCount = browsingProjects ? projectCount : visibleProjects.length;
+  const scopeLabel = !browsingProjects && routineCount ? "groups" : scopeCount === 1 ? "project" : "projects";
   const selectedSet = useMemo(() => new Set(p.projects), [p.projects]);
-  const inSelection = useCallback((s: SessionRow) => selectedSet.has(s.project), [selectedSet]);
+  const inSelection = useCallback((s: SessionRow) => selectedSet.has(sidebarKey(s)), [selectedSet]);
   // The sessions the list draws from: the selected projects, or everything the
   // project filter lets through (also while searching all projects).
   const scoped = p.projects.length > 0 && !(searching && searchAll);
   // Names the selection in headers and labels: one project's name, or a count.
   const selectionName =
-    p.projects.length === 1 ? basename(p.projects[0]) : `${p.projects.length} projects`;
+    p.projects.length === 1 ? projectName(p.projects[0]) : `${p.projects.length} projects`;
 
   useEffect(() => {
     if (!searching) setSearchAll(false);
@@ -651,7 +667,7 @@ export default function App() {
   }, [setQuery]);
 
   const list = useMemo(() => {
-    let out = scoped ? base.filter(inSelection) : filtered;
+    let out = scoped ? base.filter(inSelection) : browseList;
     const q = query.trim().toLowerCase();
     if (q) {
       const terms = q.split(/\s+/);
@@ -663,17 +679,31 @@ export default function App() {
       };
       return [...out].sort((a, b) => rank(a) - rank(b) || (b.updated_at ?? 0) - (a.updated_at ?? 0));
     }
-    return sortSessions(out, p.sort);
-  }, [base, filtered, scoped, inSelection, p.sort, query, hits, matchesQuery]);
+    const sorted = [...out];
+    switch (p.sort) {
+      case "recent":
+        sorted.sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0));
+        break;
+      case "oldest":
+        sorted.sort((a, b) => (a.started_at ?? 0) - (b.started_at ?? 0));
+        break;
+      case "longest":
+        sorted.sort((a, b) => b.user_turns - a.user_turns || b.tool_calls - a.tool_calls || (b.updated_at ?? 0) - (a.updated_at ?? 0));
+        break;
+      case "tokens":
+        sorted.sort((a, b) => b.output_tokens + b.input_tokens - (a.output_tokens + a.input_tokens) || (b.updated_at ?? 0) - (a.updated_at ?? 0));
+        break;
+    }
+    return sorted;
+  }, [base, browseList, scoped, inSelection, p.sort, query, hits, matchesQuery]);
 
   // Search results stay flat; browsing nests children under their session.
-  const runs = useMemo(() => groupRuns(searching ? [] : list), [list, searching]);
   const rows = useMemo<ListRow[]>(
     () =>
       searching
         ? list.map((s) => ({ s, depth: 0, childCount: 0, childSummary: "", expanded: false }))
-        : buildTree(list, expanded, runs),
-    [list, searching, expanded, runs],
+        : buildTree(list, expanded),
+    [list, searching, expanded],
   );
 
   // The transcript always shows the Transcripts view's session, even while another view covers it.
@@ -684,11 +714,9 @@ export default function App() {
   useEffect(() => {
     if (!p.selected) return;
     const up = ancestors(p.selected, allRows);
-    const lead = runs.parents.get(up.at(-1) ?? p.selected);
-    if (lead) up.push(lead);
     if (up.some((a) => !expanded.has(a))) setExpanded((e) => new Set([...e, ...up]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.selected, allRows, runs]);
+  }, [p.selected, allRows]);
 
   const toggleExpanded = useCallback((path: string) => {
     setExpanded((e) => {
@@ -933,7 +961,7 @@ export default function App() {
   const hiddenKinds = useMemo(() => {
     const c = { subagents: 0, scripted: 0 };
     for (const s of sessions ?? []) {
-      if (hiddenSet.has(s.project) || !p.sources.includes(s.source) || isHidden(s)) continue;
+      if (hiddenSet.has(sidebarKey(s)) || !p.sources.includes(s.source) || isHidden(s)) continue;
       if (s.is_subagent) c.subagents++;
       if (isScripted(s)) c.scripted++;
     }
@@ -944,7 +972,7 @@ export default function App() {
   const hiddenCount = useMemo(
     () =>
       (sessions ?? []).filter(
-        (s) => isHidden(s) && !hiddenSet.has(s.project) && p.sources.includes(s.source) && (p.showSub || !s.is_subagent) && (p.showScripted || !isScripted(s)),
+        (s) => isHidden(s) && !hiddenSet.has(sidebarKey(s)) && p.sources.includes(s.source) && (p.showSub || !s.is_subagent) && (p.showScripted || !isScripted(s)),
       ).length,
     [sessions, isHidden, hiddenSet, p.sources, p.showSub, p.showScripted],
   );
@@ -953,7 +981,7 @@ export default function App() {
   const errorSessions = useMemo(
     () =>
       (sessions ?? []).filter(
-        (s) => s.error_count > 0 && !hiddenSet.has(s.project) && p.sources.includes(s.source) && !isHidden(s) && isShown(s),
+        (s) => s.error_count > 0 && !hiddenSet.has(sidebarKey(s)) && p.sources.includes(s.source) && !isHidden(s) && isShown(s),
       ).length,
     [sessions, hiddenSet, p.sources, isHidden, isShown],
   );
@@ -1224,7 +1252,7 @@ export default function App() {
       {(view !== "insights" || building) && (
         <aside className="rail project-rail">
           <div className="mid-head">
-            {server.kind === "remote" && p.projects.length === 1 && (
+            {server.kind === "remote" && p.projects.length === 1 && !p.projects[0].startsWith("routine:") && (
               <Menu
                 className="actions-menu column-menu"
                 label="Project actions"
@@ -1244,7 +1272,8 @@ export default function App() {
             <h2 className="column-title">Projects</h2>
             <div className="mid-subrow">
               <span className="mid-sub">
-                {visibleProjects.length} {visibleProjects.length === 1 ? "project" : "projects"}
+                {projectCount} {projectCount === 1 ? "project" : "projects"}
+                {routineCount > 0 && ` · ${routineCount} ${routineCount === 1 ? "routine" : "routines"}`}
               </span>
             </div>
             <div className="mid-filters">
@@ -1314,7 +1343,7 @@ export default function App() {
             initialScroll={scrollMemo.current[view].projects}
             onScrollTop={(top) => (scrollMemo.current[view].projects = top)}
             projects={visibleProjects}
-            total={filtered.length}
+            total={browseList.length}
             selected={p.projects}
             onSelect={(projects) => update({ projects })}
             onHide={hideProject}
@@ -1353,7 +1382,7 @@ export default function App() {
               />
               <div className="mid-title">
                 <h2>
-                  {view === "insights" ? "Choose sessions" : searching ? "Results" : p.projects.length ? selectionName : "All sessions"}
+                  {view === "insights" ? "Choose sessions" : searching ? "Results" : p.projects.length ? selectionName : browsingProjects && routineCount ? "Project sessions" : "All sessions"}
                 </h2>
 
                 <div className="mid-subrow">
@@ -1361,10 +1390,10 @@ export default function App() {
                     {searching
                       ? `${list.length} ${list.length === 1 ? "session matches" : "sessions match"} “${query.trim()}”`
                       : p.projects.length === 1
-                        ? tildify(p.projects[0])
+                        ? selectedRoutine ? `Routine · ${tildify(selectedRoutine.project)}` : tildify(p.projects[0])
                         : p.projects.length > 1
-                          ? p.projects.map(basename).join(", ")
-                          : `${list.length} ${list.length === 1 ? "session" : "sessions"} across ${visibleProjects.length} ${visibleProjects.length === 1 ? "project" : "projects"}`}
+                          ? p.projects.map(projectName).join(", ")
+                          : `${list.length} ${list.length === 1 ? "session" : "sessions"} across ${scopeCount} ${scopeLabel}`}
                   </span>
                 </div>
                 <div className="mid-filters">
@@ -1480,7 +1509,7 @@ export default function App() {
                     )}
                   </>
                 ) : (
-                  "No sessions in this view."
+                  browsingProjects && !scoped && routineCount ? "Choose a routine to see its runs." : "No sessions in this view."
                 )}
               </div>
             ) : (
@@ -1609,7 +1638,7 @@ export default function App() {
       {help && <ShortcutsSheet onClose={() => setHelp(false)} />}
       {moving && (
         <MoveProjectSheet
-          projects={projects.filter((x) => x.project !== moving)}
+          projects={projects.filter((x) => !x.routine && x.project !== moving)}
           onMove={(target) => void moveProject(moving, target)}
           onClose={() => setMoving(null)}
         />

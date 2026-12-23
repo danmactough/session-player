@@ -272,7 +272,7 @@ const Row = memo(function Row({
             {s.fork_entry ? (s.fork_turn ? ` after prompt ${s.fork_turn}` : " from the start") : ""}
           </span>
         )}
-        {showProject && !depth && <span className="sproj">{basename(s.project)}</span>}
+        {showProject && !depth && <span className="sproj">{s.routine?.name ?? basename(s.project)}</span>}
         <span>{relTime(s.updated_at)}</span>
         <span>
           {s.user_turns} {s.user_turns === 1 ? "prompt" : "prompts"}

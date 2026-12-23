@@ -18,7 +18,7 @@ interface Props {
   stats: IndexStats | null;
   indexing: boolean;
   version: number;
-  hidden: { project: string; count: number }[];
+  hidden: { project: string; routine?: string; count: number }[];
   onUnhide: (project: string) => void;
   countExits: boolean;
   onCountExits: (on: boolean) => void;
@@ -273,7 +273,7 @@ export function SettingsSheet({
           {hidden.map((x) => (
             <li key={x.project}>
               <div>
-                <div className="root-path">{tildify(x.project)}</div>
+                <div className="root-path">{x.routine ? `Routine · ${x.routine}` : tildify(x.project)}</div>
                 <div className="root-meta">
                   {x.count} {x.count === 1 ? "session" : "sessions"}
                 </div>

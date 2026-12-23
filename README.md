@@ -51,6 +51,10 @@ Session Player finds sessions in the usual folders for Claude Code, Codex and pi
 
 The **Projects** column narrows the list by project; `⌘`-click to choose several. Its **Filter** menu narrows by agent, or with **Only with errors** keeps sessions that hit an error. Subagents, forks and pi branches are grouped under the session they came from. Right-click a session to rename it or restore its original name. Names are saved in Session Player on the server and do not change the agent’s log.
 
+**Routines** appear alongside projects in the Projects column. Select a routine to see each run as a separate session. Runs stay out of the default Transcripts list and their original project’s list. Searching all projects includes them, as do the overall Statistics and Insights views.
+
+Session Player recognizes a routine when two or more top-level sessions have the same single prompt, project, agent, launch method and local or bundle origin. Repeating a prompt manually can also create a routine. Prompts of 2,000 characters or more are skipped because the index may truncate them.
+
 To hide a session, right-click it and choose **Hide**; its subagents and branches go with it. Tick **Hidden** in the session list's **Filter** menu to list hidden sessions again, marked **hidden**, then right-click one and choose **Unhide** to keep it. A project is hidden the same way from the **Projects** column, and hidden projects are listed in **Settings**, each with an **Unhide** button. To merge a project into another, right-click it and choose **Move to project**, then pick the other project. Its sessions are listed there from then on, and new sessions from its folder go there too.
 
 ### Search

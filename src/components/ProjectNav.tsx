@@ -198,7 +198,7 @@ export function ProjectNav({ projects, total, selected, onSelect, onHide, onMove
           >
             <span className="proj-name">
               {x.routine?.name ?? basename(x.project)}
-              <span className="proj-dir">{x.routine ? `Routine · ${basename(x.routine.project)}` : dirname(x.project)}</span>
+              {!x.routine && <span className="proj-dir">{dirname(x.project)}</span>}
             </span>
             <span className="proj-dots">
               {SOURCES.filter((s) => x.sources.has(s)).map((s) => (

@@ -87,6 +87,8 @@ const SORTS: { key: SortKey; label: string }[] = [
   { key: "tokens", label: "Most tokens" },
 ];
 
+const ROUTINE_SORTS = SORTS.filter((o) => o.key !== "longest");
+
 type ProjectSort = "recent" | "stale" | "az" | "za" | "manual";
 const PROJECT_SORTS: { key: ProjectSort; label: string }[] = [
   { key: "recent", label: "Recent" },
@@ -450,7 +452,8 @@ export default function App() {
 
   const routines = useMemo(() => findRoutines(rawSessions ?? []), [rawSessions]);
   const projectName = (id: string) => routines.byId.get(id)?.name ?? basename(id);
-  const selectedRoutine = p.projects.length === 1 ? routines.byId.get(p.projects[0]) : undefined;
+  const routinesOnly = p.projects.length > 0 && p.projects.every((id) => routines.byId.has(id));
+  const sessionSort = routinesOnly && p.sort === "longest" ? "recent" : p.sort;
 
   // Folding the error setting in here keeps every count, badge and filter consistent.
   const sessions = useMemo(
@@ -680,7 +683,7 @@ export default function App() {
       return [...out].sort((a, b) => rank(a) - rank(b) || (b.updated_at ?? 0) - (a.updated_at ?? 0));
     }
     const sorted = [...out];
-    switch (p.sort) {
+    switch (sessionSort) {
       case "recent":
         sorted.sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0));
         break;
@@ -695,7 +698,7 @@ export default function App() {
         break;
     }
     return sorted;
-  }, [base, browseList, scoped, inSelection, p.sort, query, hits, matchesQuery]);
+  }, [base, browseList, scoped, inSelection, sessionSort, query, hits, matchesQuery]);
 
   // Search results stay flat; browsing nests children under their session.
   const rows = useMemo<ListRow[]>(
@@ -1390,7 +1393,7 @@ export default function App() {
                     {searching
                       ? `${list.length} ${list.length === 1 ? "session matches" : "sessions match"} “${query.trim()}”`
                       : p.projects.length === 1
-                        ? selectedRoutine ? `Routine · ${tildify(selectedRoutine.project)}` : tildify(p.projects[0])
+                        ? routinesOnly ? `${list.length} ${list.length === 1 ? "session" : "sessions"}` : tildify(p.projects[0])
                         : p.projects.length > 1
                           ? p.projects.map(projectName).join(", ")
                           : `${list.length} ${list.length === 1 ? "session" : "sessions"} across ${scopeCount} ${scopeLabel}`}
@@ -1460,9 +1463,9 @@ export default function App() {
                       <Menu
                         className="caps-sort"
                         label="Sort sessions"
-                        value={p.sort}
+                        value={sessionSort}
                         // Choosing sessions for a report only needs newest or oldest first.
-                        options={view === "insights" ? SORTS.filter((o) => o.key === "recent" || o.key === "oldest") : SORTS}
+                        options={view === "insights" ? SORTS.filter((o) => o.key === "recent" || o.key === "oldest") : routinesOnly ? ROUTINE_SORTS : SORTS}
                         onChange={(sort) => update({ sort })}
                       />
                     )}
@@ -1532,7 +1535,7 @@ export default function App() {
                 isHidden={isHidden}
                 onHide={hideSession}
                 onUnhide={unhideSession}
-                groupByDay={!query && (p.sort === "recent" || p.sort === "oldest")}
+                groupByDay={!query && (sessionSort === "recent" || sessionSort === "oldest")}
                 resetKey={sessionListKey}
               />
             )}

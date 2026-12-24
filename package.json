@@ -19,7 +19,8 @@
     "test:cli": "cd src-tauri && cargo test -p session-player-cli",
     "test:server": "cd src-tauri && cargo test -p session-player-server",
     "test:client": "cd src-tauri && cargo test -p session-player-client",
-    "version": "sed -i '' \"s/^version = .*/version = \\\"$npm_new_version\\\"/\" src-tauri/Cargo.toml && cargo update --workspace --offline --manifest-path src-tauri/Cargo.toml && git add src-tauri/Cargo.toml src-tauri/Cargo.lock"
+    "version": "sed -i '' \"s/^version = .*/version = \\\"$npm_new_version\\\"/\" src-tauri/Cargo.toml && cargo update --workspace --offline --manifest-path src-tauri/Cargo.toml && git add src-tauri/Cargo.toml src-tauri/Cargo.lock",
+    "dev:mappings": "cargo build --manifest-path src-tauri/Cargo.toml -p session-player-core --example mapping_inspector && vite --config dev-inspector/vite.config.ts"
   },
   "dependencies": {
     "@fontsource-variable/instrument-sans": "^5.3.0",

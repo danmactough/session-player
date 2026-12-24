@@ -445,3 +445,9 @@ Until you pick an action, the button uses the agent's own app.
 ## License
 
 [MIT](LICENSE)
+
+### Inspect session field mappings
+
+Run `npm run dev:mappings` and open http://127.0.0.1:1421/dev-inspector.html. Enter a directory on this machine to scan its Claude Code, Codex and pi sessions, including compressed Codex logs. The inspector reads the files directly and does not add the directory to the app's library. Select a project, session and source field to compare the field reference with the actual parsed session and transcript.
+
+Reference matches are suggestions based on names in `docs/session-log-fields.md`, not a trace of the parser; check the parser before treating a field as used or unused. A proposal overlays the first observed source value onto the chosen project, session or transcript event for a quick preview. It does not change parser behavior or persist after a reload. Draft an issue from the proposals using the GitHub button; review the issue and add a sanitized example before submitting. The inspector does not include log values in the issue draft.

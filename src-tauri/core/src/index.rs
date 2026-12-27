@@ -11,7 +11,7 @@ use crate::model::{EventKind, Parsed, SessionRow, Source};
 use crate::parse;
 
 /// Bump when parsing changes so existing indexes are rebuilt on launch.
-pub const INDEX_VERSION: &str = "35";
+pub const INDEX_VERSION: &str = "36";
 const FTS_BODY_LIMIT: usize = 400_000;
 const SKIP_DIRS: &[&str] = &["memory", "tool-results", "subagent-artifacts", "node_modules", ".git"];
 
@@ -458,6 +458,9 @@ fn index_bundle(file: FileInfo, path: &Path) -> Indexed {
 /// Sessions with no conversation at all (e.g. a file that only holds a title
 /// record) are dropped.
 fn build_row(file: &FileInfo, p: Parsed) -> Option<(SessionRow, String)> {
+    if p.cwd.as_deref().or(p.project.as_deref()).is_some_and(is_temporary_directory) {
+        return None;
+    }
     let mut user_turns = 0;
     let mut assistant_msgs = 0;
     let mut tool_calls = 0;
@@ -572,6 +575,34 @@ fn build_row(file: &FileInfo, p: Parsed) -> Option<(SessionRow, String)> {
         entrypoint: p.entrypoint,
     };
     Some((row, body))
+}
+
+fn is_temporary_directory(cwd: &str) -> bool {
+    let path = Path::new(cwd);
+    if !path.is_absolute() {
+        return false;
+    }
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::ParentDir => { normalized.pop(); }
+            std::path::Component::CurDir => {}
+            component => normalized.push(component.as_os_str()),
+        }
+    }
+    let is_temp = |path: &Path| {
+        let system_temp = std::env::temp_dir();
+        if system_temp.is_absolute() && system_temp.parent().is_some() && path.starts_with(&system_temp) {
+            return true;
+        }
+        if ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"].iter().any(|root| path.starts_with(root)) {
+            return true;
+        }
+        ["/var/folders", "/private/var/folders"].iter().any(|root| {
+            path.strip_prefix(root).ok().is_some_and(|rest| rest.components().nth(2).is_some_and(|part| part.as_os_str() == "T"))
+        })
+    };
+    is_temp(&normalized) || std::fs::canonicalize(&normalized).is_ok_and(|resolved| is_temp(&resolved))
 }
 
 /// Unwraps slash-command markup into "/command args". Otherwise the agent's

@@ -833,3 +833,42 @@ fn codex_heartbeat_is_marked_for_display_without_losing_the_output() {
     assert_eq!(events[1].tool_name, None);
     assert_eq!(events[2].tool_name, None);
 }
+
+#[test]
+fn sessions_in_system_temporary_directories_are_not_listed() {
+    let dir = TempDir::new("temporary-cwd");
+    let cases = [
+        ("/tmp/job", false),
+        ("/private/tmp/job", false),
+        ("/var/tmp/job", false),
+        ("/private/var/folders/ab/random/T/job", false),
+        ("/var/folders/ab/random/T/job", false),
+        ("/tmp-project/job", true),
+        ("/private/var/folders/ab/random/C/job", true),
+        ("/work/project", true),
+        ("/tmp/../work/project", true),
+    ];
+    for (n, (cwd, expected)) in cases.into_iter().enumerate() {
+        for agent in ["claude", "codex", "pi"] {
+            let path = dir.join(format!("{agent}-{n}.jsonl"));
+            let rows = match agent {
+                "claude" => vec![serde_json::json!({"type":"user","sessionId":"a","cwd":cwd,"message":{"role":"user","content":"A session"}})],
+                "codex" => vec![serde_json::json!({"type":"session_meta","payload":{"id":"a","cwd":cwd}}), serde_json::json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"A session"}]}})],
+                _ => vec![serde_json::json!({"type":"session","version":3,"id":"a","cwd":cwd}), serde_json::json!({"type":"message","id":"m1","parentId":null,"message":{"role":"user","content":[{"type":"text","text":"A session"}]}})],
+            };
+            std::fs::write(&path, rows.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n")).unwrap();
+            assert_eq!(session_player_core::test_support::is_listed(path.to_str().unwrap()), expected, "{agent}: {cwd}");
+        }
+    }
+    let mut imported = session_player_core::test_support::model::Parsed::new(
+        session_player_core::test_support::model::Source::Claude,
+        "imported".into(),
+    );
+    imported.project = Some("/tmp/old-project".into());
+    imported.events.push(session_player_core::test_support::model::Event::new(
+        session_player_core::test_support::model::EventKind::User,
+        None,
+        "A session",
+    ));
+    assert!(session_player_core::test_support::index::index_parsed("imported.spsession", imported.source, imported).is_none());
+}

@@ -464,6 +464,10 @@ mark {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.projects .proj-dir {
+  direction: rtl;
+  text-align: left;
+}
 .proj-dots {
   display: flex;
   gap: 3px;

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Source } from "../types";
-import { basename, dirname, tildify } from "../lib/format";
+import { basename, tildify } from "../lib/format";
 import { useScrollAnchor } from "../lib/useScrollAnchor";
 import { ContextMenu } from "./ContextMenu";
 
@@ -206,7 +206,7 @@ export function ProjectNav({ projects, total, selected, onSelect, onHide, onMove
           >
             <span className="proj-name">
               {x.kind === "chats" ? "All chats" : x.name ?? basename(x.project)}
-              {!x.name && <span className="proj-dir">{dirname(x.project)}</span>}
+              {!x.name && <span className="proj-dir"><bdi dir="ltr">{tildify(x.project)}</bdi></span>}
             </span>
             <span className="proj-dots">
               {SOURCES.filter((s) => x.sources.has(s)).map((s) => (

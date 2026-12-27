@@ -32,7 +32,7 @@ Update this file when an agent adds, renames or changes a field, and when the pa
 | Claude Code | Codex | pi | What it is | Session Player |
 |---|---|---|---|---|
 | `sessionId`<br>`session_id`<br>`file name` | `session_meta.id`<br>`session_meta.session_id` | `session.id` | Session identifier. Codex id is the thread; session_id is shared by a thread tree. | **Used**. native_id (Claude: file name) |
-| `cwd`<br>`wireIngestContext.*.cwd` | `session_meta.cwd`<br>`turn_context.cwd`<br>`thread_settings.cwd` | `session.cwd` | Working directory. | **Used**. cwd, then project |
+| `cwd`<br>`wireIngestContext.*.cwd` | `session_meta.cwd`<br>`turn_context.cwd`<br>`thread_settings.cwd` | `session.cwd` | Working directory. | **Used**. cwd, then project; sessions in system temporary directories are not indexed |
 | — | `.codex-global-state.json: projectless-thread-ids, projectless-workspace-root` | — | Codex app's projectless chat IDs and optional workspace root. The thread IDs were verified in the real Codex 0.179.0 archive; the root setting is based on source. | **Used**. Groups projectless chats under their shared workspace, labeled Chats |
 | — | `.codex-global-state.json: thread-project-assignments (projectKind, projectId), thread-project-membership-host-ids, local-projects (id, name, rootPaths, createdAt, updatedAt)` | — | Codex app project assignments, their host IDs and local project definitions. Seen in a real archive alongside Codex 0.180.0 logs; absence of an assignment has not been verified to mean a thread is projectless. | **Not used**. — |
 | — | `session_meta.runtime_workspace_roots`<br>`selected_capability_roots` | — | Extra workspace and capability folders. | **Not used**. — |

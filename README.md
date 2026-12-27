@@ -45,7 +45,7 @@ The app shows one server at a time. Once you've paired a server, a plug icon app
 
 ### Add your sessions
 
-Session Player finds sessions in the usual folders for Claude Code, Codex and pi on its own, and shows new ones as they're written. To add another folder, open **Settings** (`⌘,`) on the machine that has the sessions, or run `sp folders add <folder>` there.
+Session Player finds sessions in the usual folders for Claude Code, Codex and pi on its own, and shows new ones as they're written. Sessions whose working directory is a system temporary directory are ignored. To add another folder, open **Settings** (`⌘,`) on the machine that has the sessions, or run `sp folders add <folder>` there.
 
 ### Find a session
 

@@ -8,7 +8,7 @@ What each agent writes to its session logs, matched across agents, and what Sess
 
 | Agent | Based on |
 |---|---|
-| Claude Code | Local logs written by versions 2.1.330 to 2.1.340. Claude Code has no published schema, so rare fields can be missing. |
+| Claude Code | Local logs written by versions 2.1.317 to 2.1.340. Claude Code has no published schema, so rare fields can be missing. |
 | Codex | The `rust-v0.174.0` source (`codex-rs/protocol`, `codex-rs/history`, `codex-rs/rollout`) and an example log from 0.143.0. |
 | pi | The 1.8.0 type definitions (`session-manager.d.ts`, `messages.d.ts`, `pi-ai/dist/types.d.ts`) and an example log. |
 
@@ -34,11 +34,13 @@ Update this file when an agent adds, renames or changes a field, and when the pa
 | `sessionId`<br>`session_id`<br>`file name` | `session_meta.id`<br>`session_meta.session_id` | `session.id` | Session identifier. Codex id is the thread; session_id is shared by a thread tree. | **Used**. native_id (Claude: file name) |
 | `cwd`<br>`wireIngestContext.*.cwd` | `session_meta.cwd`<br>`turn_context.cwd`<br>`thread_settings.cwd` | `session.cwd` | Working directory. | **Used**. cwd, then project |
 | — | `.codex-global-state.json: projectless-thread-ids, projectless-workspace-root` | — | Codex app's projectless chat IDs and optional workspace root. The thread IDs were verified in the real Codex 0.179.0 archive; the root setting is based on source. | **Used**. Groups projectless chats under their shared workspace, labeled Chats |
+| — | `.codex-global-state.json: thread-project-assignments (projectKind, projectId), thread-project-membership-host-ids, local-projects (id, name, rootPaths, createdAt, updatedAt)` | — | Codex app project assignments, their host IDs and local project definitions. Seen in a real archive alongside Codex 0.180.0 logs; absence of an assignment has not been verified to mean a thread is projectless. | **Not used**. — |
 | — | `session_meta.runtime_workspace_roots`<br>`selected_capability_roots` | — | Extra workspace and capability folders. | **Not used**. — |
 | `gitBranch` | `session_meta.git.branch` | — | Git branch. Claude records it per line, Codex once at start. | **Used**. git_branch (Claude: last non-HEAD) |
 | `serverClassifierContext.context.git_state.*`<br>`.live_cwd`<br>`.platform` | `session_meta.git.commit_hash`<br>`.repository_url` | — | Repository state: commit, remote, default branch, status. | **Partly used**. Codex repository_url distinguishes repository-backed automation sessions; other fields ignored. |
 | `version` | `session_meta.cli_version` | `session.version` | Claude and Codex: app version. pi: log format version, not app version. | **Partly used**. pi: used only to detect the format |
 | `entrypoint` | `session_meta.source`<br>`originator`<br>`thread_source` | — | How the agent was started. | **Partly used**. entrypoint (originator unused; thread_source hides guardian reviews and sets is_automation) |
+| `clientPlatform` | — | — | Client platform, such as `desktop_app` in real Claude Code 2.1.317 logs. | **Not used**. — |
 | — | `response_item.name automation_run`, `namespace agent`, `output` | — | Automation name on the first `Automation: ` line and ID on an `Automation ID: ` line (verified in 74 real Codex 0.179.0 automation logs). | **Used**. Automation project name and ID |
 | — | `response_item.name automation_run`, `namespace agent`, `output: <heartbeat><automation_id>, <current_time_iso>, <instructions>` | — | A scheduled heartbeat delivered to the original conversation, including its automation ID, scheduled time and instructions. Seen in a real Codex 0.179.0 user thread. | **Partly used**. Automation ID identifies and groups the conversation; current_time_iso appears on a run marker; original output remains in the event |
 | `userType`<br>`sessionKind`<br>`madeBy` | `session_meta.history_mode` | — | Kind of user or session (such as background), who produced the line, how Codex stores history. | **Not used**. — |
@@ -131,6 +133,7 @@ Update this file when an agent adds, renames or changes a field, and when the pa
 | `api-request-route.provider, credential` | `session_meta.model_provider`<br>`thread_settings.model_provider_id` | `provider`<br>`api`<br>`model_change.provider` | Provider and API. | **Not used**. — |
 | `effort`<br>`perTurnEffort` | `turn_context.effort, summary`<br>`configuration_update.reasoning` | `thinking_level_change.thinkingLevel`<br>`thinkingLevel`<br>`providerThinkingLevel` | Reasoning effort. | **Not used**. — |
 | `permissionMode`<br>`permission-mode`<br>`mode`<br>`auto_mode.*`<br>`command_permissions.allowedTools`<br>`sandboxed`<br>`plan_mode_exit.*` | `turn_context.approval_policy, approvals_reviewer, permission_profile, active_permission_profile, sandbox_policy (old), collaboration_mode` | — | Permissions, sandbox, plan mode. | **Not used**. — |
+| `toolLimits.tools` | — | — | Tool limits recorded on user entries, seen in real Claude Code 2.1.337 logs. | **Not used**. — |
 | `message.id`<br>`requestId`<br>`requestRef`<br>`requestSessionId`<br>`apiBlockIndex` | `token_usage_record.response_id` | `responseId` | API response and request ids. | **Partly used**. message.id removes duplicate usage |
 
 ## Tokens and cost
@@ -164,7 +167,7 @@ Update this file when an agent adds, renames or changes a field, and when the pa
 |---|---|---|---|---|
 | `hook_success.command, hookName, hookEvent, stdout, stderr, exitCode, durationMs, content, toolUseID`<br>`hook_system_message.*`<br>`system stop_hook_summary.*` | `HookPrompt item` | `custom.customType, data` | Hook and extension records. | **Not used**. — |
 | `system away_summary, informational, bridge_status`<br>`bridge-session.*`<br>`remote_session_change.*`<br>`pr-link.prNumber, prRepository, prUrl` | `thread_settings (rest), thread_rolled_back.num_turns` | — | Notices, remote sessions, pull requests, rollbacks. Rolled-back Codex turns are still shown. | **Not used**. — |
-| `api-request.* (base, tail, keep, params, cacheControl, thread, querySource, requestDigest, shapeHash, echoWireToolInputs)`<br>`api-request-shape.shape`<br>`api-request-blob.hash, message`<br>`atis-latch`<br>`promptCacheRequested`<br>`serverClassifierRequest`<br>`container, context_management, diagnostics, input_transformations`<br>`dataFlowOn`<br>`data-flow-records`<br>`data-flow-incomplete`<br>`session_cron_carry.tasks` | `security_risk_score`<br>`realtime_item`<br>`response_item metadata (harness bookkeeping)`<br>`inter_agent_communication_metadata`<br>`internal_chat_message_metadata_passthrough`<br>`comp_hash`<br>`multi_agent_version`<br>`context_window`<br>`memory_mode`<br>`realtime_active`<br>`cyber_access_program`<br>`direct_only_tool_namespaces`<br>`disabled_plugin_ids`<br>`subagent_history_start_ordinal`<br>`attached_thread` | — | Internal request, safety and replay data. | **Not used**. — |
+| `api-request.* (base, tail, keep, params, cacheControl, thread, querySource, requestDigest, shapeHash, echoWireToolInputs)`<br>`api-request-shape.shape`<br>`api-request-blob.hash, message`<br>`atis-latch.atis`<br>`promptCacheRequested`<br>`serverClassifierRequest`<br>`container, context_management, diagnostics, input_transformations`<br>`dataFlowOn`<br>`data-flow-records`<br>`data-flow-incomplete`<br>`session_cron_carry.tasks` | `security_risk_score`<br>`realtime_item`<br>`response_item metadata (harness bookkeeping)`<br>`inter_agent_communication_metadata`<br>`internal_chat_message_metadata_passthrough`<br>`comp_hash`<br>`multi_agent_version`<br>`context_window`<br>`memory_mode`<br>`realtime_active`<br>`cyber_access_program`<br>`direct_only_tool_namespaces`<br>`disabled_plugin_ids`<br>`subagent_history_start_ordinal`<br>`attached_thread` | — | Internal request, safety and replay data. | **Not used**. — |
 | `file-history-snapshot.snapshot, messageId`<br>`file-history-delta.trackingPath, backup` | — | — | File backups for undo. | **Not used**. — |
 
 ## Seen in the example logs only

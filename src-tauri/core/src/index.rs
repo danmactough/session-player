@@ -11,7 +11,7 @@ use crate::model::{EventKind, Parsed, SessionRow, Source};
 use crate::parse;
 
 /// Bump when parsing changes so existing indexes are rebuilt on launch.
-pub const INDEX_VERSION: &str = "32";
+pub const INDEX_VERSION: &str = "33";
 const FTS_BODY_LIMIT: usize = 400_000;
 const SKIP_DIRS: &[&str] = &["memory", "tool-results", "subagent-artifacts", "node_modules", ".git"];
 
@@ -39,7 +39,7 @@ pub fn open(db_path: &Path) -> anyhow::Result<Connection> {
             parent_id TEXT, size INTEGER NOT NULL, imported_from TEXT,
             branches TEXT NOT NULL DEFAULT '[]', fork_entry TEXT, fork_turn INTEGER,
             error_count INTEGER NOT NULL DEFAULT 0, exit_count INTEGER NOT NULL DEFAULT 0,
-            from_bundle INTEGER NOT NULL DEFAULT 0, entrypoint TEXT);
+            from_bundle INTEGER NOT NULL DEFAULT 0, entrypoint TEXT, project_name TEXT, is_automation INTEGER NOT NULL DEFAULT 0);
          CREATE INDEX IF NOT EXISTS sessions_updated ON sessions(updated_at);
          CREATE VIRTUAL TABLE IF NOT EXISTS session_fts USING fts5(
             path UNINDEXED, title, body, tokenize='porter unicode61');",
@@ -319,14 +319,15 @@ pub fn run(
         if let Some(project) = pulled.get(&row.path) {
             row.project = project.clone();
             row.cwd = Some(project.clone());
+            row.project_name = None;
         }
         stats.updated += 1;
         tx.execute(
             "INSERT INTO sessions(path, root, source, native_id, cwd, project, title, title_source,
                 first_prompt, started_at, updated_at, user_turns, assistant_msgs, tool_calls,
                 input_tokens, output_tokens, cache_read_tokens, models, git_branch, is_subagent,
-                parent_id, size, imported_from, branches, fork_entry, fork_turn, error_count, exit_count, from_bundle, entrypoint)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30)",
+                parent_id, size, imported_from, branches, fork_entry, fork_turn, error_count, exit_count, from_bundle, entrypoint, project_name, is_automation)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32)",
             params![
                 row.path,
                 r.file.root,
@@ -358,6 +359,8 @@ pub fn run(
                 row.exit_count,
                 row.from_bundle,
                 row.entrypoint,
+                row.project_name,
+                row.is_automation,
             ],
         )?;
         tx.execute(
@@ -392,7 +395,14 @@ fn enrich(path: &Path, source: Source, parsed: &mut Parsed, sidecars: &CodexSide
             parsed.title = Some((t, "thread"));
         }
         parsed.imported_from = sidecars.imported_from(path, &parsed.native_id);
-        parsed.project = sidecars.projectless_root(path, &parsed.native_id, parsed.cwd.as_deref());
+        if parsed.project.is_none() {
+            if let Some(root) = sidecars.projectless_root(path, &parsed.native_id, parsed.cwd.as_deref()) {
+                parsed.project = Some(root);
+                if !parsed.is_automation {
+                    parsed.project_name = Some("Chats".to_string());
+                }
+            }
+        }
     }
     if source == Source::Pi {
         parse::pi::title_subagent(path, parsed);
@@ -534,6 +544,8 @@ fn build_row(file: &FileInfo, p: Parsed) -> Option<(SessionRow, String)> {
         native_id: p.native_id,
         cwd: p.cwd,
         project,
+        project_name: p.project_name,
+        is_automation: p.is_automation,
         title,
         title_source: title_source.into(),
         first_prompt,
@@ -680,7 +692,7 @@ pub fn move_project(conn: &mut Connection, source: &str, target: &str) -> anyhow
     let tx = conn.transaction()?;
     tx.execute("UPDATE project_moves SET target=?1 WHERE target=?2", params![target, source])?;
     tx.execute("INSERT OR REPLACE INTO project_moves(source, target) VALUES(?1, ?2)", params![source, target])?;
-    tx.execute("UPDATE sessions SET project=?1 WHERE project=?2", params![target, source])?;
+    tx.execute("UPDATE sessions SET project_name=(SELECT project_name FROM sessions WHERE project=?1 ORDER BY updated_at DESC LIMIT 1), project=?1 WHERE project=?2", params![target, source])?;
     tx.commit()?;
     Ok(())
 }
@@ -693,7 +705,7 @@ fn apply_project_moves(conn: &Connection) -> anyhow::Result<()> {
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
     for (source, target) in moves {
-        conn.execute("UPDATE sessions SET project=?1 WHERE project=?2", params![target, source])?;
+        conn.execute("UPDATE sessions SET project_name=(SELECT project_name FROM sessions WHERE project=?1 ORDER BY updated_at DESC LIMIT 1), project=?1 WHERE project=?2", params![target, source])?;
     }
     Ok(())
 }
@@ -844,7 +856,7 @@ pub fn list(conn: &Connection) -> anyhow::Result<Vec<SessionRow>> {
         "SELECT path, source, native_id, cwd, project, title, title_source, first_prompt,
                 started_at, updated_at, user_turns, assistant_msgs, tool_calls, input_tokens,
                 output_tokens, cache_read_tokens, models, git_branch, is_subagent, parent_id, size,
-                imported_from, branches, fork_entry, fork_turn, error_count, exit_count, from_bundle, entrypoint
+                imported_from, branches, fork_entry, fork_turn, error_count, exit_count, from_bundle, entrypoint, project_name, is_automation
          FROM sessions ORDER BY updated_at DESC",
     )?;
     let mut rows: Vec<SessionRow> = stmt
@@ -880,6 +892,8 @@ pub fn list(conn: &Connection) -> anyhow::Result<Vec<SessionRow>> {
                 exit_count: r.get(26)?,
                 from_bundle: r.get(27)?,
                 entrypoint: r.get(28)?,
+                project_name: r.get(29)?,
+                is_automation: r.get(30)?,
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -901,6 +915,17 @@ pub fn list(conn: &Connection) -> anyhow::Result<Vec<SessionRow>> {
             {
                 r.project = set.iter().next().unwrap().clone();
             }
+        }
+    }
+    let mut project_names = HashMap::new();
+    for row in &rows {
+        if let Some(name) = &row.project_name {
+            project_names.entry(row.project.clone()).or_insert_with(|| name.clone());
+        }
+    }
+    for row in &mut rows {
+        if let Some(name) = project_names.get(&row.project) {
+            row.project_name = Some(name.clone());
         }
     }
     Ok(rows)

@@ -535,7 +535,7 @@ export function Transcript({
               {SOURCE_LABEL[session.source]}
             </span>
             <span className="sep">/</span>
-            <span title={session.project}>{basename(session.project)}</span>
+            <span title={session.project}>{session.project_name ?? basename(session.project)}</span>
             {session.git_branch && (
               <>
                 <span className="sep">/</span>

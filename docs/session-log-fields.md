@@ -33,11 +33,13 @@ Update this file when an agent adds, renames or changes a field, and when the pa
 |---|---|---|---|---|
 | `sessionId`<br>`session_id`<br>`file name` | `session_meta.id`<br>`session_meta.session_id` | `session.id` | Session identifier. Codex id is the thread; session_id is shared by a thread tree. | **Used**. native_id (Claude: file name) |
 | `cwd`<br>`wireIngestContext.*.cwd` | `session_meta.cwd`<br>`turn_context.cwd`<br>`thread_settings.cwd` | `session.cwd` | Working directory. | **Used**. cwd, then project |
+| — | `.codex-global-state.json: projectless-thread-ids, projectless-workspace-root` | — | Codex app's projectless chat IDs and optional workspace root. The thread IDs were verified in the real Codex 0.179.0 archive; the root setting is based on source. | **Used**. Groups projectless chats under their shared workspace, labeled Chats |
 | — | `session_meta.runtime_workspace_roots`<br>`selected_capability_roots` | — | Extra workspace and capability folders. | **Not used**. — |
 | `gitBranch` | `session_meta.git.branch` | — | Git branch. Claude records it per line, Codex once at start. | **Used**. git_branch (Claude: last non-HEAD) |
-| `serverClassifierContext.context.git_state.*`<br>`.live_cwd`<br>`.platform` | `session_meta.git.commit_hash`<br>`.repository_url` | — | Repository state: commit, remote, default branch, status. | **Not used**. — |
+| `serverClassifierContext.context.git_state.*`<br>`.live_cwd`<br>`.platform` | `session_meta.git.commit_hash`<br>`.repository_url` | — | Repository state: commit, remote, default branch, status. | **Partly used**. Codex repository_url distinguishes repository-backed automation sessions; other fields ignored. |
 | `version` | `session_meta.cli_version` | `session.version` | Claude and Codex: app version. pi: log format version, not app version. | **Partly used**. pi: used only to detect the format |
-| `entrypoint` | `session_meta.source`<br>`originator`<br>`thread_source` | — | How the agent was started. | **Partly used**. entrypoint (originator unused; thread_source only to hide guardian reviews) |
+| `entrypoint` | `session_meta.source`<br>`originator`<br>`thread_source` | — | How the agent was started. | **Partly used**. entrypoint (originator unused; thread_source hides guardian reviews and sets is_automation) |
+| — | `response_item.name automation_run`, `namespace agent`, `output` | — | Automation name on the first `Automation: ` line and ID on an `Automation ID: ` line (verified in 74 real Codex 0.179.0 automation logs). | **Used**. Automation project name and ID |
 | `userType`<br>`sessionKind`<br>`madeBy` | `session_meta.history_mode` | — | Kind of user or session (such as background), who produced the line, how Codex stores history. | **Not used**. — |
 | `session-owner.accountUuid, organizationUuid, via`<br>`attachment credential_org.organizationUuid` | `session_meta.creator_user_id`<br>`creator_account_id`<br>`account_scoped` | — | Account that owns the session. | **Not used**. — |
 | `— (file path is the start)` | `session_meta.timestamp` | `session.timestamp` | Session start time. | **Used**. started_at (Claude: first message) |

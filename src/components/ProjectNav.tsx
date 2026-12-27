@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Source } from "../types";
 import { basename, dirname, tildify } from "../lib/format";
 import { useScrollAnchor } from "../lib/useScrollAnchor";
@@ -6,6 +6,8 @@ import { ContextMenu } from "./ContextMenu";
 
 export interface ProjectSummary {
   project: string;
+  name: string | null;
+  kind: "projects" | "automations" | "chats";
   count: number;
   latest: number;
   sources: Set<Source>;
@@ -34,6 +36,7 @@ const SOURCES: Source[] = ["claude", "codex", "pi"];
 const DRAG_THRESHOLD = 4;
 
 export function ProjectNav({ projects, total, selected, onSelect, onHide, onMove, onReorder, resetKey, initialScroll, onScrollTop }: Props) {
+  const orderedProjects = ["projects", "automations", "chats"].flatMap((kind) => projects.filter((p) => p.kind === kind));
   const navRef = useRef<HTMLElement>(null);
   const [drag, setDrag] = useState<{ project: string; index: number } | null>(null);
   // The project right-clicked, and where, until its menu closes.
@@ -53,7 +56,7 @@ export function ProjectNav({ projects, total, selected, onSelect, onHide, onMove
     // WebKit doesn't focus a clicked button, so focus the list itself; that
     // is what lets Esc (below) reach it.
     navRef.current?.focus({ preventScroll: true });
-    const order = projects.map((x) => x.project);
+    const order = orderedProjects.map((x) => x.project);
     const toggle = e.metaKey || e.ctrlKey;
     const start = rangeStart.current && order.includes(rangeStart.current) ? rangeStart.current : null;
     if (e.shiftKey && start) {
@@ -122,9 +125,13 @@ export function ProjectNav({ projects, total, selected, onSelect, onHide, onMove
     dragRef.current = null;
     setDrag(null);
     if (!commit || !d || !onReorder) return;
-    const order = projects.map((x) => x.project);
+    const order = orderedProjects.map((x) => x.project);
     const from = order.indexOf(d.project);
-    const to = d.index > from ? d.index - 1 : d.index;
+    if (from < 0) return;
+    const kind = orderedProjects[from].kind;
+    const first = orderedProjects.findIndex((p) => p.kind === kind);
+    const last = orderedProjects.findLastIndex((p) => p.kind === kind);
+    const to = Math.max(first, Math.min(last, d.index > from ? d.index - 1 : d.index));
     if (from < 0 || to === from) return;
     order.splice(from, 1);
     order.splice(to, 0, d.project);
@@ -161,14 +168,16 @@ export function ProjectNav({ projects, total, selected, onSelect, onHide, onMove
         <span className="proj-name">All projects</span>
         <span className="proj-n">{total}</span>
       </button>
-      {projects.map((x, i) => (
+      {orderedProjects.map((x, i) => (
+        <Fragment key={x.project}>
+        {(i === 0 || orderedProjects[i - 1].kind !== x.kind) && <div className="project-section">{x.kind === "projects" ? "Projects" : x.kind === "automations" ? "Automations" : "Chats"}</div>}
         <div
           key={x.project}
           className={[
             "proj-item",
             drag?.project === x.project ? "dragged" : "",
             drag?.index === i ? "drop-before" : "",
-            drag && i === projects.length - 1 && drag.index === projects.length ? "drop-after" : "",
+            drag && i === orderedProjects.length - 1 && drag.index === orderedProjects.length ? "drop-after" : "",
           ].join(" ")}
           data-anchor={x.project}
           data-draggable={onReorder ? "" : undefined}
@@ -196,8 +205,8 @@ export function ProjectNav({ projects, total, selected, onSelect, onHide, onMove
             title={tildify(x.project)}
           >
             <span className="proj-name">
-              {basename(x.project)}
-              <span className="proj-dir">{dirname(x.project)}</span>
+              {x.kind === "chats" ? "All chats" : x.name ?? basename(x.project)}
+              {!x.name && <span className="proj-dir">{dirname(x.project)}</span>}
             </span>
             <span className="proj-dots">
               {SOURCES.filter((s) => x.sources.has(s)).map((s) => (
@@ -207,6 +216,7 @@ export function ProjectNav({ projects, total, selected, onSelect, onHide, onMove
             <span className="proj-n">{x.count}</span>
           </button>
         </div>
+        </Fragment>
       ))}
       {menu && (
         <ContextMenu

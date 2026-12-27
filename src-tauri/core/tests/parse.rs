@@ -241,7 +241,9 @@ fn codex_chats_outside_projects_share_a_project() {
         std::fs::create_dir_all(&cwd).unwrap();
         let file = day.join(format!("rollout-{id}.jsonl"));
         std::fs::write(&file, src.replace("019d-codex", id).replace("/work/other", &cwd.to_string_lossy())).unwrap();
-        projects.push(index_one(&file.to_string_lossy()).0.project);
+        let row = index_one(&file.to_string_lossy()).0;
+        if id != "019d-repo" { assert_eq!(row.project_name.as_deref(), Some("Chats")); }
+        projects.push(row.project);
     }
     let root = root.to_string_lossy().into_owned();
     assert_eq!(projects, vec![root.clone(), root, home.join("code/app").to_string_lossy().into_owned()]);
@@ -717,4 +719,62 @@ fn a_claude_fork_points_at_its_source_and_does_not_recount_copied_usage() {
     assert_eq!(row.parent_id.as_deref(), Some("source-1"));
     assert!(!row.is_subagent);
     assert_eq!((row.input_tokens, row.output_tokens), (7, 3));
+}
+
+#[test]
+fn codex_automations_group_by_id_and_keep_their_name() {
+    let dir = TempDir::new("automation");
+    let parse = |file: &str, source: &str, output: &str, namespace: &str| {
+        let path = dir.join(format!("rollout-{file}.jsonl"));
+        let records = [
+            serde_json::json!({"type":"session_meta", "ordinal":0, "payload":{"id":file,"cwd":"/work/repo","thread_source":source}}),
+            serde_json::json!({"type":"response_item","payload":{"type":"function_call_output","name":"automation_run","namespace":namespace,"output":output}}),
+            serde_json::json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Run the task"}]}}),
+        ];
+        std::fs::write(&path, records.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n")).unwrap();
+        index_one(path.to_str().unwrap()).0
+    };
+    let a = parse("a", "automation", "Automation: Old name\nAutomation ID: id-1\nmore", "agent");
+    let b = parse("b", "automation", "Automation: New name\nAutomation ID: id-1", "agent");
+    let c = parse("c", "automation", "Automation: Old name\nAutomation ID: id-2", "agent");
+    assert!(a.is_automation && b.is_automation && c.is_automation);
+    assert_eq!(a.project, b.project);
+    assert_ne!(a.project, c.project);
+    assert_eq!(a.project_name.as_deref(), Some("Old name"));
+    assert_eq!(b.project_name.as_deref(), Some("New name"));
+    let mut conn = session_player_core::test_support::index::open(&dir.join("index.sqlite")).unwrap();
+    session_player_core::test_support::index::add_root(&conn, dir.to_str().unwrap()).unwrap();
+    session_player_core::test_support::index::run(&mut conn, false, None, &|_, _| {}).unwrap();
+    let rows = session_player_core::test_support::index::list(&conn).unwrap();
+    let same: Vec<_> = rows.iter().filter(|row| row.project == a.project).collect();
+    assert_eq!(same.len(), 2);
+    assert_eq!(same[0].project_name, same[1].project_name);
+    for (source, output, namespace) in [("cli", "Automation: Old name\nAutomation ID: id-1", "agent"), ("automation", "Automation: Old name", "agent"), ("automation", "Automation: Old name\nAutomation ID: id-1", "other")] {
+        let row = parse("fallback", source, output, namespace);
+        if source == "automation" {
+            assert!(row.is_automation);
+            assert_eq!(row.project, "codex-automation:unknown:fallback");
+            assert_eq!(row.project_name.as_deref(), Some("Automation"));
+        } else {
+            assert_eq!(row.project, "/work/repo");
+            assert_eq!(row.project_name, None);
+            assert!(!row.is_automation);
+        }
+    }
+}
+
+#[test]
+fn repository_automation_stays_with_its_repository() {
+    let dir = TempDir::new("automation-repository");
+    let path = dir.join("rollout-repository.jsonl");
+    let records = [
+        serde_json::json!({"type":"session_meta", "ordinal":0, "payload":{"id":"repo-auto","cwd":"/work/repo","thread_source":"automation","git":{"repository_url":"https://example.com/team/repo.git"}}}),
+        serde_json::json!({"type":"response_item","payload":{"type":"function_call_output","name":"automation_run","namespace":"agent","output":"Automation: Daily\nAutomation ID: id-1"}}),
+        serde_json::json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Run the task"}]}}),
+    ];
+    std::fs::write(&path, records.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n")).unwrap();
+    let (row, _) = index_one(path.to_str().unwrap());
+    assert!(row.is_automation);
+    assert_eq!(row.project, "/work/repo");
+    assert_eq!(row.project_name, None);
 }

@@ -499,8 +499,8 @@ export default function App() {
   );
 
   const isShown = useCallback(
-    (s: SessionRow) => (!isHidden(s) || p.showHidden) && (p.showSub || !s.is_subagent) && (p.showScripted || !isScripted(s)),
-    [isHidden, p.showHidden, p.showSub, p.showScripted],
+    (s: SessionRow) => (!isHidden(s) || p.showHidden) && (p.showSub || !s.is_subagent) && (p.showScripted || !isScripted(s)) && (p.showAutomations || !s.is_automation) && (p.showChats || !isChat(s)),
+    [isHidden, p.showHidden, p.showSub, p.showScripted, p.showAutomations, p.showChats],
   );
 
   useEffect(() => {
@@ -528,7 +528,6 @@ export default function App() {
   const projects = useMemo(() => {
     const m = new Map<string, ProjectSummary>();
     for (const s of base) {
-      if ((!p.showAutomations && s.is_automation) || (!p.showChats && isChat(s))) continue;
       const e = m.get(s.project) ?? { project: s.project, name: s.project_name, kind: s.project.startsWith("codex-automation:") ? "automations" as const : s.project_name === "Chats" ? "chats" as const : "projects" as const, count: 0, latest: 0, sources: new Set<Source>() };
       e.count++;
       e.latest = Math.max(e.latest, s.updated_at ?? 0);
@@ -550,7 +549,7 @@ export default function App() {
       }
     }
     return out;
-  }, [base, p.projectSort, p.projectOrder, p.showAutomations, p.showChats]);
+  }, [base, p.projectSort, p.projectOrder]);
 
   const hiddenProjects = useMemo(() => {
     const counts = new Map<string, number>();
@@ -984,9 +983,9 @@ export default function App() {
   const hiddenCount = useMemo(
     () =>
       (sessions ?? []).filter(
-        (s) => isHidden(s) && !hiddenSet.has(s.project) && p.sources.includes(s.source) && (p.showSub || !s.is_subagent) && (p.showScripted || !isScripted(s)),
+        (s) => isHidden(s) && !hiddenSet.has(s.project) && p.sources.includes(s.source) && (p.showSub || !s.is_subagent) && (p.showScripted || !isScripted(s)) && (p.showAutomations || !s.is_automation) && (p.showChats || !isChat(s)),
       ).length,
-    [sessions, isHidden, hiddenSet, p.sources, p.showSub, p.showScripted],
+    [sessions, isHidden, hiddenSet, p.sources, p.showSub, p.showScripted, p.showAutomations, p.showChats],
   );
 
   // Sessions the errors filter would keep, under every other filter.
@@ -1020,7 +1019,7 @@ export default function App() {
   const sessionListKey = useMemo(
     () => ({}),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [p.projects, filterText, p.sources, p.errorsOnly, p.showSub, p.showScripted, p.showHidden, p.countExits, p.sort, query, searchAll, hits, p.outcomeFilter, p.kindFilter, p.analyzedFilter],
+    [p.projects, filterText, p.sources, p.errorsOnly, p.showSub, p.showScripted, p.showAutomations, p.showChats, p.showHidden, p.countExits, p.sort, query, searchAll, hits, p.outcomeFilter, p.kindFilter, p.analyzedFilter],
   );
 
   const empty = sessions !== null && sessions.length === 0;

@@ -143,6 +143,8 @@ pub struct Parsed {
     pub cwd: Option<String>,
     /// Overrides the project derived from `cwd` (Codex chats outside a project).
     pub project: Option<String>,
+    pub project_name: Option<String>,
+    pub is_automation: bool,
     pub git_branch: Option<String>,
     /// An explicit title and where it came from ("custom", "ai", "thread", "name", ...).
     pub title: Option<(String, &'static str)>,
@@ -195,6 +197,8 @@ impl Parsed {
             native_id,
             cwd: None,
             project: None,
+            project_name: None,
+            is_automation: false,
             git_branch: None,
             title: None,
             agent_type: None,
@@ -230,6 +234,10 @@ pub struct SessionRow {
     pub native_id: String,
     pub cwd: Option<String>,
     pub project: String,
+    #[serde(default)]
+    pub project_name: Option<String>,
+    #[serde(default)]
+    pub is_automation: bool,
     pub title: String,
     pub title_source: String,
     pub first_prompt: Option<String>,

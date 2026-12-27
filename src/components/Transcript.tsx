@@ -535,7 +535,7 @@ export function Transcript({
               {SOURCE_LABEL[session.source]}
             </span>
             <span className="sep">/</span>
-            <span title={session.project}>{basename(session.project)}</span>
+            <span title={session.project}>{session.project_name ?? basename(session.project)}</span>
             {session.git_branch && (
               <>
                 <span className="sep">/</span>
@@ -935,6 +935,17 @@ const BlockView = memo(function BlockView({
       return <Reference ev={b.ev} reveal={reveal?.n} />;
     case "context":
       return <ContextBlock ev={b.ev} reveal={reveal?.n} />;
+    case "run": {
+      const timestamp = b.ev.text.match(/<current_time_iso>\s*([^<]+)\s*<\/current_time_iso>/)?.[1];
+      const parsed = timestamp ? Date.parse(timestamp.trim()) : NaN;
+      const when = Number.isFinite(parsed) ? parsed : b.ev.ts;
+      return (
+        <div className="b-run">
+          <span>Run</span>
+          {when != null && <time dateTime={new Date(when).toISOString()}>{fullDate(when)}</time>}
+        </div>
+      );
+    }
     case "orphan_result":
       return (
         <section className="b-tools">

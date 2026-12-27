@@ -36,6 +36,10 @@ pub fn parse(path: &Path) -> anyhow::Result<Parsed> {
     let mut task: Option<String> = None;
     let mut forked = false;
     let mut seen_meta = false;
+    let mut automation = false;
+    let mut repository = false;
+    let mut heartbeat_id: Option<String> = None;
+    let mut conflicting_heartbeats = false;
 
     for_each_line(path, |line| {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
@@ -48,6 +52,10 @@ pub fn parse(path: &Path) -> anyhow::Result<Parsed> {
             "session_meta" if seen_meta => {}
             "session_meta" => {
                 seen_meta = true;
+                automation = v.get("ordinal").and_then(Value::as_u64) == Some(0)
+                    && str_of(payload, "thread_source") == Some("automation");
+                p.is_automation = automation;
+                repository = payload.get("git").and_then(|g| str_of(g, "repository_url")).is_some_and(|url| !url.trim().is_empty());
                 if let Some(id) = str_of(payload, "id") {
                     p.native_id = id.to_string();
                 }
@@ -133,10 +141,52 @@ pub fn parse(path: &Path) -> anyhow::Result<Parsed> {
                 }
                 _ => {}
             },
-            "response_item" => handle_item(&mut p, payload, ts, model.as_deref()),
+            "response_item" => {
+                if str_of(payload, "type") == Some("function_call_output")
+                    && str_of(payload, "name") == Some("automation_run")
+                    && str_of(payload, "namespace") == Some("agent")
+                    && let Some(output) = str_of(payload, "output")
+                    && let Some(body) = output.trim().strip_prefix("<heartbeat>")
+                    && let Some((_, rest)) = body.split_once("<automation_id>")
+                    && let Some((id, _)) = rest.split_once("</automation_id>")
+                    && !id.trim().is_empty()
+                {
+                    let id = id.trim();
+                    if heartbeat_id.as_deref().is_some_and(|previous| previous != id) {
+                        conflicting_heartbeats = true;
+                    } else {
+                        heartbeat_id = Some(id.to_string());
+                    }
+                    p.is_automation = true;
+                }
+                if automation && !repository && p.project.is_none()
+                    && str_of(payload, "name") == Some("automation_run")
+                    && str_of(payload, "namespace") == Some("agent")
+                    && let Some(output) = str_of(payload, "output")
+                {
+                    let mut lines = output.lines();
+                    let name = lines.next().and_then(|line| line.strip_prefix("Automation: ")).map(str::trim).filter(|s| !s.is_empty());
+                    let id = lines.find_map(|line| line.strip_prefix("Automation ID: ")).map(str::trim).filter(|s| !s.is_empty());
+                    if let (Some(name), Some(id)) = (name, id) {
+                        p.project = Some(format!("codex-automation:{id}"));
+                        p.project_name = Some(name.to_string());
+                    }
+                }
+                handle_item(&mut p, payload, ts, model.as_deref());
+            },
             _ => {}
         }
     })?;
+    if p.is_automation && repository {
+        p.project = Some(crate::index::project_of(p.cwd.as_deref()));
+    } else if p.is_automation && p.project.is_none() {
+        if let Some(id) = heartbeat_id.filter(|_| !conflicting_heartbeats) {
+            p.project = Some(format!("codex-automation:{id}"));
+        } else {
+            p.project = Some(format!("codex-automation:unknown:{}", p.native_id));
+            p.project_name = Some("Automation".to_string());
+        }
+    }
     if guardian {
         // A session with no events isn't listed.
         p.events.clear();
@@ -314,6 +364,12 @@ fn handle_item(p: &mut Parsed, item: &Value, ts: Option<i64>, model: Option<&str
                 }
             }
             e.call_id = str_of(item, "call_id").map(str::to_string);
+            if str_of(item, "name") == Some("automation_run")
+                && str_of(item, "namespace") == Some("agent")
+                && e.text.trim_start().starts_with("<heartbeat>")
+            {
+                e.tool_name = Some("automation_run".to_string());
+            }
             e
         }
         _ => return,

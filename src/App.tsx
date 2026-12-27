@@ -106,6 +106,8 @@ interface Prefs {
   showSub: boolean;
   /** Show sessions run by a script or app through `claude -p` or the Agent SDK, which `claude --resume` doesn't list. */
   showScripted: boolean;
+  showAutomations: boolean;
+  showChats: boolean;
   /** Show sessions hidden with Hide in their menu. */
   showHidden: boolean;
   errorsOnly: boolean;
@@ -178,7 +180,9 @@ const pickList = (from: Prefs): ListPrefs => ({
 // (INTERACTIVE_SESSION_SOURCES in openai/codex), so `codex exec`, the Codex SDK, MCP server mode, other apps and
 // Codex's internal runs are scripted. Subagents have their own filter.
 const CODEX_INTERACTIVE = ["cli", "vscode", "custom:atlas", "custom:chatgpt"];
+const isChat = (s: SessionRow) => !s.is_automation && s.project_name === "Chats";
 const isScripted = (s: SessionRow) => {
+  if (s.is_automation) return false;
   const e = s.entrypoint;
   if (!e) return false;
   if (s.source === "claude") return e.startsWith("sdk-");
@@ -202,6 +206,8 @@ const DEFAULT_PREFS: Prefs = {
   sources: ALL_SOURCES,
   showSub: false,
   showScripted: false,
+  showAutomations: false,
+  showChats: false,
   showHidden: false,
   errorsOnly: false,
   selected: null,
@@ -493,9 +499,18 @@ export default function App() {
   );
 
   const isShown = useCallback(
-    (s: SessionRow) => (!isHidden(s) || p.showHidden) && (p.showSub || !s.is_subagent) && (p.showScripted || !isScripted(s)),
-    [isHidden, p.showHidden, p.showSub, p.showScripted],
+    (s: SessionRow) => (!isHidden(s) || p.showHidden) && (p.showSub || !s.is_subagent) && (p.showScripted || !isScripted(s)) && (p.showAutomations || !s.is_automation) && (p.showChats || !isChat(s)),
+    [isHidden, p.showHidden, p.showSub, p.showScripted, p.showAutomations, p.showChats],
   );
+
+  useEffect(() => {
+    if (!sessions || !p.projects.length) return;
+    const selected = p.projects.filter((project) => {
+      const rows = sessions.filter((s) => s.project === project);
+      return !rows.length || rows.some((s) => (p.showAutomations || !s.is_automation) && (p.showChats || !isChat(s)));
+    });
+    if (selected.length !== p.projects.length) update({ projects: selected });
+  }, [sessions, p.projects, p.showAutomations, p.showChats, update]);
 
   const base = useMemo(
     () =>
@@ -513,7 +528,7 @@ export default function App() {
   const projects = useMemo(() => {
     const m = new Map<string, ProjectSummary>();
     for (const s of base) {
-      const e = m.get(s.project) ?? { project: s.project, count: 0, latest: 0, sources: new Set<Source>() };
+      const e = m.get(s.project) ?? { project: s.project, name: s.project_name, kind: s.project.startsWith("codex-automation:") ? "automations" as const : s.project_name === "Chats" ? "chats" as const : "projects" as const, count: 0, latest: 0, sources: new Set<Source>() };
       e.count++;
       e.latest = Math.max(e.latest, s.updated_at ?? 0);
       e.sources.add(s.source);
@@ -524,9 +539,9 @@ export default function App() {
       case "stale":
         return out.reverse();
       case "az":
-        return out.sort((a, b) => byName(a.project, b.project));
+        return out.sort((a, b) => byName(a.name ?? a.project, b.name ?? b.project));
       case "za":
-        return out.sort((a, b) => byName(b.project, a.project));
+        return out.sort((a, b) => byName(b.name ?? b.project, a.name ?? a.project));
       case "manual": {
         // Projects not yet placed by hand go first, newest first, so new work is easy to find.
         const pos = new Map(p.projectOrder.map((x, i) => [x, i]));
@@ -538,8 +553,12 @@ export default function App() {
 
   const hiddenProjects = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const s of sessions ?? []) if (hiddenSet.has(s.project)) counts.set(s.project, (counts.get(s.project) ?? 0) + 1);
-    return [...p.hiddenProjects].sort(byName).map((project) => ({ project, count: counts.get(project) ?? 0 }));
+    const names = new Map<string, string>();
+    for (const s of sessions ?? []) if (hiddenSet.has(s.project)) {
+      counts.set(s.project, (counts.get(s.project) ?? 0) + 1);
+      if (s.project_name && !names.has(s.project)) names.set(s.project, s.project_name);
+    }
+    return [...p.hiddenProjects].sort(byName).map((project) => ({ project, name: names.get(project), count: counts.get(project) ?? 0 }));
   }, [sessions, hiddenSet, p.hiddenProjects]);
 
   const hideProject = useCallback(
@@ -595,13 +614,17 @@ export default function App() {
 
   const filterText = projectFilter.trim().toLowerCase();
   const visibleProjects = useMemo(
-    () => (filterText ? projects.filter((x) => x.project.toLowerCase().includes(filterText)) : projects),
+    () => (filterText ? projects.filter((x) => (x.name ?? x.project).toLowerCase().includes(filterText)) : projects),
     [projects, filterText],
   );
   // "All projects" means the projects the filter box lets through.
   const filtered = useMemo(
-    () => (filterText ? base.filter((s) => s.project.toLowerCase().includes(filterText)) : base),
-    [base, filterText],
+    () => {
+      if (!filterText) return base;
+      const matches = new Set(visibleProjects.map((x) => x.project));
+      return base.filter((s) => matches.has(s.project));
+    },
+    [base, filterText, visibleProjects],
   );
 
   const searching = query.trim() !== "";
@@ -611,8 +634,9 @@ export default function App() {
   // project filter lets through (also while searching all projects).
   const scoped = p.projects.length > 0 && !(searching && searchAll);
   // Names the selection in headers and labels: one project's name, or a count.
+  const projectLabel = (project: string) => projects.find((x) => x.project === project)?.name ?? basename(project);
   const selectionName =
-    p.projects.length === 1 ? basename(p.projects[0]) : `${p.projects.length} projects`;
+    p.projects.length === 1 ? projectLabel(p.projects[0]) : `${p.projects.length} projects`;
 
   useEffect(() => {
     if (!searching) setSearchAll(false);
@@ -680,6 +704,7 @@ export default function App() {
     }
     return sorted;
   }, [base, filtered, scoped, inSelection, p.sort, query, hits, matchesQuery]);
+  const listProjectCount = useMemo(() => new Set(list.map((s) => s.project)).size, [list]);
 
   // Search results stay flat; browsing nests children under their session.
   const rows = useMemo<ListRow[]>(
@@ -943,11 +968,13 @@ export default function App() {
   }, [sessions, isShown]);
 
   const hiddenKinds = useMemo(() => {
-    const c = { subagents: 0, scripted: 0 };
+    const c = { subagents: 0, scripted: 0, automations: 0, chats: 0 };
     for (const s of sessions ?? []) {
       if (hiddenSet.has(s.project) || !p.sources.includes(s.source) || isHidden(s)) continue;
       if (s.is_subagent) c.subagents++;
       if (isScripted(s)) c.scripted++;
+      if (s.is_automation) c.automations++;
+      if (isChat(s)) c.chats++;
     }
     return c;
   }, [sessions, hiddenSet, p.sources, isHidden]);
@@ -956,9 +983,9 @@ export default function App() {
   const hiddenCount = useMemo(
     () =>
       (sessions ?? []).filter(
-        (s) => isHidden(s) && !hiddenSet.has(s.project) && p.sources.includes(s.source) && (p.showSub || !s.is_subagent) && (p.showScripted || !isScripted(s)),
+        (s) => isHidden(s) && !hiddenSet.has(s.project) && p.sources.includes(s.source) && (p.showSub || !s.is_subagent) && (p.showScripted || !isScripted(s)) && (p.showAutomations || !s.is_automation) && (p.showChats || !isChat(s)),
       ).length,
-    [sessions, isHidden, hiddenSet, p.sources, p.showSub, p.showScripted],
+    [sessions, isHidden, hiddenSet, p.sources, p.showSub, p.showScripted, p.showAutomations, p.showChats],
   );
 
   // Sessions the errors filter would keep, under every other filter.
@@ -986,13 +1013,13 @@ export default function App() {
   const projectListKey = useMemo(
     () => ({}),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [filterText, p.sources, p.errorsOnly, p.showSub, p.showScripted, p.showHidden, p.countExits, p.projectSort, p.outcomeFilter, p.kindFilter, p.analyzedFilter],
+    [filterText, p.sources, p.errorsOnly, p.showSub, p.showScripted, p.showAutomations, p.showChats, p.showHidden, p.countExits, p.projectSort, p.outcomeFilter, p.kindFilter, p.analyzedFilter],
   );
   // Search results are ranked, so new full-text hits re-rank them from the top too.
   const sessionListKey = useMemo(
     () => ({}),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [p.projects, filterText, p.sources, p.errorsOnly, p.showSub, p.showScripted, p.showHidden, p.countExits, p.sort, query, searchAll, hits, p.outcomeFilter, p.kindFilter, p.analyzedFilter],
+    [p.projects, filterText, p.sources, p.errorsOnly, p.showSub, p.showScripted, p.showAutomations, p.showChats, p.showHidden, p.countExits, p.sort, query, searchAll, hits, p.outcomeFilter, p.kindFilter, p.analyzedFilter],
   );
 
   const empty = sessions !== null && sessions.length === 0;
@@ -1272,6 +1299,22 @@ export default function App() {
                       onChange: (v) => update({ sources: v.length ? (v as Source[]) : ALL_SOURCES }),
                     },
                     {
+                      key: "automations",
+                      label: "Automations",
+                      inline: true,
+                      options: [{ key: "on", label: "Automations", hint: hiddenKinds.automations }],
+                      value: p.showAutomations ? ["on"] : [],
+                      onChange: (v) => update({ showAutomations: v.length > 0 }),
+                    },
+                    {
+                      key: "chats",
+                      label: "Chats",
+                      inline: true,
+                      options: [{ key: "on", label: "Chats", hint: hiddenKinds.chats }],
+                      value: p.showChats ? ["on"] : [],
+                      onChange: (v) => update({ showChats: v.length > 0 }),
+                    },
+                    {
                       key: "errors",
                       label: "Errors",
                       options: [{ key: "only", label: "Only with errors", hint: errorSessions }],
@@ -1279,7 +1322,7 @@ export default function App() {
                       onChange: (v) => update({ errorsOnly: v.length > 0 }),
                     },
                   ]}
-                  onClearAll={() => update({ sources: ALL_SOURCES, errorsOnly: false })}
+                  onClearAll={() => update({ sources: ALL_SOURCES, errorsOnly: false, showAutomations: false, showChats: false })}
                 />
               </div>
               <div className="mid-list-tools">
@@ -1373,10 +1416,10 @@ export default function App() {
                     {searching
                       ? `${list.length} ${list.length === 1 ? "session matches" : "sessions match"} “${query.trim()}”`
                       : p.projects.length === 1
-                        ? tildify(p.projects[0])
+                        ? (projects.find((x) => x.project === p.projects[0])?.name ?? tildify(p.projects[0]))
                         : p.projects.length > 1
-                          ? p.projects.map(basename).join(", ")
-                          : `${list.length} ${list.length === 1 ? "session" : "sessions"} across ${visibleProjects.length} ${visibleProjects.length === 1 ? "project" : "projects"}`}
+                          ? p.projects.map(projectLabel).join(", ")
+                          : `${list.length} ${list.length === 1 ? "session" : "sessions"} across ${listProjectCount} ${listProjectCount === 1 ? "project" : "projects"}`}
                   </span>
                 </div>
                 <div className="mid-filters">

@@ -6,6 +6,8 @@ export interface SessionRow {
   native_id: string;
   cwd: string | null;
   project: string;
+  project_name: string | null;
+  is_automation: boolean;
   title: string;
   title_source: string;
   first_prompt: string | null;

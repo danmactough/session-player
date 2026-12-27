@@ -1538,6 +1538,8 @@ mod tests {
             native_id: id.into(),
             cwd: Some(project.into()),
             project: project.into(),
+            project_name: None,
+            is_automation: false,
             title: id.into(),
             title_source: "prompt".into(),
             first_prompt: None,

@@ -3,7 +3,7 @@ import { basename, dirname } from "../lib/format";
 
 interface Props {
   /** The projects to move into, in the sidebar's order. */
-  projects: { project: string; count: number }[];
+  projects: { project: string; name: string | null; count: number }[];
   onMove: (target: string) => void;
   onClose: () => void;
 }
@@ -20,7 +20,7 @@ export function MoveProjectSheet({ projects, onMove, onClose }: Props) {
   const list = useRef<HTMLUListElement>(null);
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? projects.filter((x) => x.project.toLowerCase().includes(q)) : projects;
+    return q ? projects.filter((x) => (x.name ?? x.project).toLowerCase().includes(q)) : projects;
   }, [projects, query]);
   const choice = matches[Math.min(picked, matches.length - 1)];
 
@@ -85,8 +85,8 @@ export function MoveProjectSheet({ projects, onMove, onClose }: Props) {
               >
                 <div>
                   <div className="root-path">
-                    {basename(x.project)}
-                    <span className="proj-dir">{dirname(x.project)}</span>
+                    {x.name ?? basename(x.project)}
+                    {!x.name && <span className="proj-dir">{dirname(x.project)}</span>}
                   </div>
                   <div className="root-meta">
                     {x.count} {x.count === 1 ? "session" : "sessions"}

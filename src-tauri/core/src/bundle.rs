@@ -46,6 +46,10 @@ pub struct BundledSession {
     pub title: String,
     pub title_source: String,
     pub project: String,
+    #[serde(default)]
+    pub project_name: Option<String>,
+    #[serde(default)]
+    pub is_automation: bool,
     pub cwd: Option<String>,
     pub git_branch: Option<String>,
     pub models: Vec<String>,
@@ -203,14 +207,20 @@ struct IndexedMeta {
     title: String,
     title_source: String,
     project: String,
+    project_name: Option<String>,
     imported_from: Option<String>,
 }
 
 fn indexed_meta(conn: &Connection, path: &str) -> anyhow::Result<IndexedMeta> {
     conn.query_row(
-        "SELECT title, title_source, project, imported_from FROM sessions WHERE path=?1",
+        "SELECT title, title_source, project, imported_from,
+                COALESCE(project_name, (SELECT project_name FROM sessions AS other
+                    WHERE other.project = sessions.project AND other.project_name IS NOT NULL
+                    ORDER BY other.updated_at DESC LIMIT 1),
+                    CASE WHEN is_automation AND project LIKE 'codex-automation:%' THEN title END)
+         FROM sessions WHERE path=?1",
         [path],
-        |r| Ok(IndexedMeta { title: r.get(0)?, title_source: r.get(1)?, project: r.get(2)?, imported_from: r.get(3)? }),
+        |r| Ok(IndexedMeta { title: r.get(0)?, title_source: r.get(1)?, project: r.get(2)?, imported_from: r.get(3)?, project_name: r.get(4)? }),
     )
     .optional()?
     .ok_or_else(|| anyhow!("This session isn't in the index yet. Wait for indexing to finish and try again."))
@@ -317,6 +327,8 @@ fn bundled_session(
         title,
         title_source: if branch.is_some() { "branch".into() } else { meta.title_source },
         project: meta.project,
+        project_name: meta.project_name,
+        is_automation: parsed.is_automation,
         cwd: parsed.cwd,
         git_branch: parsed.git_branch,
         models: parsed.models,
@@ -951,6 +963,8 @@ pub fn to_parsed(s: BundledSession) -> Parsed {
     let mut p = Parsed::new(s.source, s.native_id);
     p.cwd = s.cwd;
     p.project = Some(s.project);
+    p.project_name = s.project_name;
+    p.is_automation = s.is_automation;
     p.git_branch = s.git_branch;
     p.models = s.models;
     p.tokens = s.tokens;

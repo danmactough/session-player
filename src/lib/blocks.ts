@@ -18,6 +18,7 @@ export type Block =
   /** An instruction file, skill, agent definition or MCP server's instructions given to the agent. */
   | { type: "context"; ev: SessionEvent }
   | { type: "orphan_result"; ev: SessionEvent }
+  | { type: "run"; ev: SessionEvent }
   /** Shown above a branch or fork's first message: where it came from. */
   | { type: "fork_from"; source: SessionRow; self: SessionRow }
   /** Where a branch or fork splits off from this transcript. */
@@ -41,7 +42,7 @@ export function buildBlocks(
   }
   const results = new Map<string, SessionEvent>();
   for (const e of events) {
-    if (e.kind === "tool_result" && e.call_id) results.set(e.call_id, e);
+    if (e.kind === "tool_result" && e.call_id && !isRun(e)) results.set(e.call_id, e);
   }
   const callIds = new Set(events.filter((e) => e.kind === "tool_call" && e.call_id).map((e) => e.call_id!));
   const calls = new Map(events.filter((e) => e.kind === "tool_call" && e.call_id).map((e) => [e.call_id!, e]));
@@ -77,7 +78,8 @@ export function buildBlocks(
         break;
       }
       case "tool_result":
-        if (!e.call_id || !callIds.has(e.call_id)) blocks.push({ type: "orphan_result", ev: e });
+        if (isRun(e)) blocks.push({ type: "run", ev: e });
+        else if (!e.call_id || !callIds.has(e.call_id)) blocks.push({ type: "orphan_result", ev: e });
         break;
       case "command": {
         const next = events[i + 1];
@@ -111,6 +113,10 @@ export function buildBlocks(
   }
   for (const children of pending.values()) for (const child of children) blocks.push({ type: "fork_to", child });
   return blocks;
+}
+
+function isRun(e: SessionEvent): boolean {
+  return e.tool_name === "automation_run" && e.text.trimStart().startsWith("<heartbeat>");
 }
 
 export function blockText(b: Block): string {

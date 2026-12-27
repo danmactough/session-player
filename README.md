@@ -45,11 +45,11 @@ The app shows one server at a time. Once you've paired a server, a plug icon app
 
 ### Add your sessions
 
-Session Player finds sessions in the usual folders for Claude Code, Codex and pi on its own, and shows new ones as they're written. To add another folder, open **Settings** (`⌘,`) on the machine that has the sessions, or run `sp folders add <folder>` there.
+Session Player finds sessions in the usual folders for Claude Code, Codex and pi on its own, and shows new ones as they're written. Sessions whose working directory is a system temporary directory are ignored. To add another folder, open **Settings** (`⌘,`) on the machine that has the sessions, or run `sp folders add <folder>` there.
 
 ### Find a session
 
-The **Projects** column narrows the list by project; `⌘`-click to choose several. Its **Filter** menu narrows by agent, or with **Only with errors** keeps sessions that hit an error. Subagents, forks and pi branches are grouped under the session they came from. Right-click a session to rename it or restore its original name. Names are saved in Session Player on the server and do not change the agent’s log.
+The **Projects** column narrows the list by project; `⌘`-click to choose several. Its **Filter** menu narrows by agent, or with **Only with errors** keeps sessions that hit an error. Automations and standalone chats are hidden from the project and session lists and search by default; select **Automations** or **Chats** in that menu to include them. Subagents, forks and pi branches are grouped under the session they came from. Right-click a session to rename it or restore its original name. Names are saved in Session Player on the server and do not change the agent’s log.
 
 To hide a session, right-click it and choose **Hide**; its subagents and branches go with it. Tick **Hidden** in the session list's **Filter** menu to list hidden sessions again, marked **hidden**, then right-click one and choose **Unhide** to keep it. A project is hidden the same way from the **Projects** column, and hidden projects are listed in **Settings**, each with an **Unhide** button. To merge a project into another, right-click it and choose **Move to project**, then pick the other project. Its sessions are listed there from then on, and new sessions from its folder go there too.
 

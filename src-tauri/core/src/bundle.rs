@@ -213,7 +213,12 @@ struct IndexedMeta {
 
 fn indexed_meta(conn: &Connection, path: &str) -> anyhow::Result<IndexedMeta> {
     conn.query_row(
-        "SELECT title, title_source, project, imported_from, project_name FROM sessions WHERE path=?1",
+        "SELECT title, title_source, project, imported_from,
+                COALESCE(project_name, (SELECT project_name FROM sessions AS other
+                    WHERE other.project = sessions.project AND other.project_name IS NOT NULL
+                    ORDER BY other.updated_at DESC LIMIT 1),
+                    CASE WHEN is_automation AND project LIKE 'codex-automation:%' THEN title END)
+         FROM sessions WHERE path=?1",
         [path],
         |r| Ok(IndexedMeta { title: r.get(0)?, title_source: r.get(1)?, project: r.get(2)?, imported_from: r.get(3)?, project_name: r.get(4)? }),
     )

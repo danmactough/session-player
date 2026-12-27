@@ -11,7 +11,7 @@ use crate::model::{EventKind, Parsed, SessionRow, Source};
 use crate::parse;
 
 /// Bump when parsing changes so existing indexes are rebuilt on launch.
-pub const INDEX_VERSION: &str = "33";
+pub const INDEX_VERSION: &str = "34";
 const FTS_BODY_LIMIT: usize = 400_000;
 const SKIP_DIRS: &[&str] = &["memory", "tool-results", "subagent-artifacts", "node_modules", ".git"];
 
@@ -926,6 +926,8 @@ pub fn list(conn: &Connection) -> anyhow::Result<Vec<SessionRow>> {
     for row in &mut rows {
         if let Some(name) = project_names.get(&row.project) {
             row.project_name = Some(name.clone());
+        } else if row.is_automation && row.project.starts_with("codex-automation:") {
+            row.project_name = Some(row.title.clone());
         }
     }
     Ok(rows)

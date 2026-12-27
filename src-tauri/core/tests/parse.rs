@@ -778,3 +778,37 @@ fn repository_automation_stays_with_its_repository() {
     assert_eq!(row.project, "/work/repo");
     assert_eq!(row.project_name, None);
 }
+
+#[test]
+fn codex_heartbeat_conversation_groups_with_its_automation_runs() {
+    let dir = TempDir::new("automation-heartbeat");
+    let write = |file: &str, source: &str, outputs: &[(&str, &str)]| {
+        let path = dir.join(format!("rollout-{file}.jsonl"));
+        let mut records = vec![serde_json::json!({"type":"session_meta", "ordinal":0, "payload":{"id":file,"cwd":"/work/chats","source":"vscode","thread_source":source}})];
+        for (namespace, output) in outputs {
+            records.push(serde_json::json!({"type":"response_item","payload":{"type":"function_call_output","name":"automation_run","namespace":namespace,"output":output}}));
+        }
+        records.push(serde_json::json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Run the task"}]}}));
+        std::fs::write(&path, records.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n")).unwrap();
+        index_one(path.to_str().unwrap()).0
+    };
+    let heartbeat = "<heartbeat>\n  <automation_id>id-1</automation_id>\n  <current_time_iso>2026-12-23T01:54:34Z</current_time_iso>\n  <instructions>Run the task</instructions>\n</heartbeat>";
+    let parent = write("parent", "user", &[("agent", heartbeat), ("agent", heartbeat)]);
+    let mut conn = session_player_core::test_support::index::open(&dir.join("index.sqlite")).unwrap();
+    session_player_core::test_support::index::add_root(&conn, dir.to_str().unwrap()).unwrap();
+    session_player_core::test_support::index::run(&mut conn, false, None, &|_, _| {}).unwrap();
+    let alone = session_player_core::test_support::index::list(&conn).unwrap();
+    assert_eq!(alone[0].project_name.as_deref(), Some("Run the task"));
+    let run = write("run", "automation", &[("agent", "Automation: Daily\nAutomation ID: id-1")]);
+    assert!(parent.is_automation);
+    assert_eq!(parent.project, run.project);
+    let unrelated = write("unrelated", "user", &[("other", heartbeat)]);
+    assert!(!unrelated.is_automation);
+    let ambiguous = write("ambiguous", "user", &[("agent", heartbeat), ("agent", "<heartbeat><automation_id>id-2</automation_id></heartbeat>")]);
+    assert!(ambiguous.is_automation);
+    assert_ne!(ambiguous.project, run.project);
+    session_player_core::test_support::index::run(&mut conn, false, None, &|_, _| {}).unwrap();
+    let rows = session_player_core::test_support::index::list(&conn).unwrap();
+    let listed = rows.iter().find(|r| r.native_id == "parent").unwrap();
+    assert_eq!(listed.project_name.as_deref(), Some("Daily"));
+}

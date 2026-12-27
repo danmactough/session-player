@@ -364,6 +364,12 @@ fn handle_item(p: &mut Parsed, item: &Value, ts: Option<i64>, model: Option<&str
                 }
             }
             e.call_id = str_of(item, "call_id").map(str::to_string);
+            if str_of(item, "name") == Some("automation_run")
+                && str_of(item, "namespace") == Some("agent")
+                && e.text.trim_start().starts_with("<heartbeat>")
+            {
+                e.tool_name = Some("automation_run".to_string());
+            }
             e
         }
         _ => return,

@@ -1753,6 +1753,20 @@ mark {
   color: var(--ink);
   margin-bottom: 6px;
 }
+.b-run {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: 500 12px var(--mono);
+  color: var(--muted);
+}
+.b-run time {
+  font-weight: 400;
+}
 .b-fork {
   display: flex;
   align-items: center;

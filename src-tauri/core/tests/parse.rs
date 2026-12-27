@@ -812,3 +812,24 @@ fn codex_heartbeat_conversation_groups_with_its_automation_runs() {
     let listed = rows.iter().find(|r| r.native_id == "parent").unwrap();
     assert_eq!(listed.project_name.as_deref(), Some("Daily"));
 }
+
+#[test]
+fn codex_heartbeat_is_marked_for_display_without_losing_the_output() {
+    let dir = TempDir::new("heartbeat-display");
+    let path = dir.join("rollout-heartbeat.jsonl");
+    let heartbeat = "<heartbeat>\n<automation_id>id-1</automation_id>\n<current_time_iso>2026-12-23T01:54:34Z</current_time_iso>\n<instructions>Do the task</instructions>\n</heartbeat>";
+    let records = [
+        serde_json::json!({"type":"session_meta","ordinal":0,"payload":{"id":"heartbeat","thread_source":"user"}}),
+        serde_json::json!({"type":"response_item","timestamp":"2026-12-23T01:54:35Z","payload":{"type":"function_call_output","name":"automation_run","namespace":"agent","output":heartbeat}}),
+        serde_json::json!({"type":"response_item","payload":{"type":"function_call_output","name":"automation_run","namespace":"other","output":heartbeat}}),
+        serde_json::json!({"type":"response_item","payload":{"type":"function_call_output","name":"automation_run","namespace":"agent","output":"A normal result"}}),
+    ];
+    std::fs::write(&path, records.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n")).unwrap();
+    let events = parsed(path.to_str().unwrap());
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[0].tool_name.as_deref(), Some("automation_run"));
+    assert_eq!(events[0].text, heartbeat);
+    assert_eq!(events[0].ts, Some(1_797_990_875_000));
+    assert_eq!(events[1].tool_name, None);
+    assert_eq!(events[2].tool_name, None);
+}
